@@ -1,0 +1,15 @@
+NAME                     IMAGE                        COMMAND                  SERVICE   CREATED          STATUS                     PORTS
+task-tracker-api-1       task-tracker-app:local       "uvicorn tracker.api…"   api       14 seconds ago   Up 3 seconds (healthy)     
+task-tracker-db-1        haproxy:3.2-alpine           "docker-entrypoint.s…"   db        14 seconds ago   Up 13 seconds (healthy)    
+task-tracker-db-init-1   postgres:17.6-bookworm       "bash /db/init.sh"       db-init   14 seconds ago   Exited (0) 4 seconds ago   
+task-tracker-etcd-1      quay.io/coreos/etcd:v3.6.5   "etcd --name=etcd --…"   etcd      14 seconds ago   Up 13 seconds              2379-2380/tcp
+task-tracker-mq-init-1   task-tracker-app:local       "python -m tracker.mq"   mq-init   14 seconds ago   Exited (0) 3 seconds ago   
+task-tracker-pg1-1       task-tracker-patroni:local   "patroni /etc/patron…"   pg1       14 seconds ago   Up 13 seconds              5432/tcp
+task-tracker-pg2-1       task-tracker-patroni:local   "patroni /etc/patron…"   pg2       14 seconds ago   Up 13 seconds              5432/tcp
+task-tracker-pg3-1       task-tracker-patroni:local   "patroni /etc/patron…"   pg3       14 seconds ago   Up 13 seconds              5432/tcp
+task-tracker-rabbit-1    task-tracker-rabbit:local    "/usr/local/bin/trac…"   rabbit    14 seconds ago   Up 13 seconds (healthy)    4369/tcp, 5671-5672/tcp, 15691-15692/tcp, 25672/tcp
+task-tracker-rabbit2-1   task-tracker-rabbit:local    "/usr/local/bin/trac…"   rabbit2   14 seconds ago   Up 13 seconds (healthy)    4369/tcp, 5671-5672/tcp, 15691-15692/tcp, 25672/tcp
+task-tracker-rabbit3-1   task-tracker-rabbit:local    "/usr/local/bin/trac…"   rabbit3   14 seconds ago   Up 13 seconds (healthy)    4369/tcp, 5671-5672/tcp, 15691-15692/tcp, 25672/tcp
+task-tracker-redis-1     redis:7.4.5-alpine           "docker-entrypoint.s…"   redis     14 seconds ago   Up 13 seconds (healthy)    6379/tcp
+task-tracker-web-1       nginx:1.28.2-alpine          "/docker-entrypoint.…"   web       14 seconds ago   Up Less than a second      80/tcp, 127.0.0.1:8080->8080/tcp
+task-tracker-worker-1    task-tracker-app:local       "python -m tracker.w…"   worker    14 seconds ago   Up 3 seconds               

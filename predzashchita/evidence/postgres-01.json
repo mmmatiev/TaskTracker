@@ -1,0 +1,105 @@
+{
+  "check": "postgres",
+  "started_at_utc": "2026-11-15T14:55:15.163+00:00",
+  "status": "PASS",
+  "before": [
+    {
+      "Cluster": "tracker",
+      "Member": "pg1",
+      "Host": "pg1",
+      "Role": "Leader",
+      "State": "running",
+      "TL": 1
+    },
+    {
+      "Cluster": "tracker",
+      "Member": "pg2",
+      "Host": "pg2",
+      "Role": "Replica",
+      "State": "streaming",
+      "TL": 1,
+      "Receive LSN": "0/44396F0",
+      "Receive Lag": 0,
+      "Replay LSN": "0/44396F0",
+      "Replay Lag": 0
+    },
+    {
+      "Cluster": "tracker",
+      "Member": "pg3",
+      "Host": "pg3",
+      "Role": "Sync Standby",
+      "State": "streaming",
+      "TL": 1,
+      "Receive LSN": "0/44396F0",
+      "Receive Lag": 0,
+      "Replay LSN": "0/44396F0",
+      "Replay Lag": 0
+    }
+  ],
+  "failed_node": "pg1",
+  "fault_at_utc": "2026-11-15T14:55:16.028+00:00",
+  "recovered_at_utc": "2026-11-15T14:55:37.488+00:00",
+  "recovery_seconds": 21.46,
+  "new_task_id": "65da1f40-e7b0-4989-aedb-45999c71af61",
+  "after": [
+    {
+      "Cluster": "tracker",
+      "Member": "pg2",
+      "Host": "pg2",
+      "Role": "Replica",
+      "State": "streaming",
+      "TL": 2,
+      "Receive LSN": "0/443A698",
+      "Receive Lag": 0,
+      "Replay LSN": "0/443A698",
+      "Replay Lag": 0
+    },
+    {
+      "Cluster": "tracker",
+      "Member": "pg3",
+      "Host": "pg3",
+      "Role": "Leader",
+      "State": "running",
+      "TL": 2
+    }
+  ],
+  "new_primary": "pg3",
+  "control_task_id": "c1a1b29a-873d-4edb-8cd9-dd70c2dc42cf",
+  "control_event_id": "e82abbdc-e8fd-416b-afce-8efd4edb60a0",
+  "control_preserved": true,
+  "rejoined": [
+    {
+      "Cluster": "tracker",
+      "Member": "pg1",
+      "Host": "pg1",
+      "Role": "Replica",
+      "State": "streaming",
+      "TL": 2,
+      "Receive LSN": "0/4441BD8",
+      "Receive Lag": 0,
+      "Replay LSN": "0/4441BD8",
+      "Replay Lag": 0
+    },
+    {
+      "Cluster": "tracker",
+      "Member": "pg2",
+      "Host": "pg2",
+      "Role": "Sync Standby",
+      "State": "streaming",
+      "TL": 2,
+      "Receive LSN": "0/4440000",
+      "Receive Lag": 0,
+      "Replay LSN": "0/443FE60",
+      "Replay Lag": 0
+    },
+    {
+      "Cluster": "tracker",
+      "Member": "pg3",
+      "Host": "pg3",
+      "Role": "Leader",
+      "State": "running",
+      "TL": 2
+    }
+  ],
+  "finished_at_utc": "2026-11-15T14:55:45.961+00:00"
+}

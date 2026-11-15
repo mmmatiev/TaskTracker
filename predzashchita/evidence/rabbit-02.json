@@ -1,0 +1,109 @@
+{
+  "check": "rabbit",
+  "started_at_utc": "2026-11-15T14:56:22.257+00:00",
+  "status": "PASS",
+  "before": [
+    {
+      "name": "task.history.ready",
+      "type": "quorum",
+      "leader": "rabbit@rabbit3",
+      "members": [
+        "rabbit@rabbit",
+        "rabbit@rabbit2",
+        "rabbit@rabbit3"
+      ],
+      "online": [
+        "rabbit@rabbit",
+        "rabbit@rabbit2",
+        "rabbit@rabbit3"
+      ]
+    },
+    {
+      "name": "task.completed",
+      "type": "quorum",
+      "leader": "rabbit@rabbit3",
+      "members": [
+        "rabbit@rabbit",
+        "rabbit@rabbit2",
+        "rabbit@rabbit3"
+      ],
+      "online": [
+        "rabbit@rabbit",
+        "rabbit@rabbit2",
+        "rabbit@rabbit3"
+      ]
+    }
+  ],
+  "failed_node": "rabbit3",
+  "fault_at_utc": "2026-11-15T14:56:23.124+00:00",
+  "recovered_at_utc": "2026-11-15T14:56:23.833+00:00",
+  "recovery_seconds": 0.709,
+  "new_event_id": "ff2f88ff-06d5-4afc-bbb1-c58aa0a93be4",
+  "after": [
+    {
+      "name": "task.history.ready",
+      "type": "quorum",
+      "leader": "rabbit@rabbit",
+      "members": [
+        "rabbit@rabbit",
+        "rabbit@rabbit2",
+        "rabbit@rabbit3"
+      ],
+      "online": [
+        "rabbit@rabbit",
+        "rabbit@rabbit2"
+      ]
+    },
+    {
+      "name": "task.completed",
+      "type": "quorum",
+      "leader": "rabbit@rabbit",
+      "members": [
+        "rabbit@rabbit",
+        "rabbit@rabbit2",
+        "rabbit@rabbit3"
+      ],
+      "online": [
+        "rabbit@rabbit",
+        "rabbit@rabbit2"
+      ]
+    }
+  ],
+  "new_queue_leader": "rabbit",
+  "control_task_id": "876feb1b-19b0-4845-b4f9-e78d213c41b1",
+  "control_event_id": "8c5f7c25-df1b-44d0-bc08-b9859fb716f3",
+  "control_preserved": true,
+  "rejoined": [
+    {
+      "name": "task.history.ready",
+      "type": "quorum",
+      "leader": "rabbit@rabbit",
+      "members": [
+        "rabbit@rabbit",
+        "rabbit@rabbit2",
+        "rabbit@rabbit3"
+      ],
+      "online": [
+        "rabbit@rabbit",
+        "rabbit@rabbit2",
+        "rabbit@rabbit3"
+      ]
+    },
+    {
+      "name": "task.completed",
+      "type": "quorum",
+      "leader": "rabbit@rabbit",
+      "members": [
+        "rabbit@rabbit",
+        "rabbit@rabbit2",
+        "rabbit@rabbit3"
+      ],
+      "online": [
+        "rabbit@rabbit",
+        "rabbit@rabbit2",
+        "rabbit@rabbit3"
+      ]
+    }
+  ],
+  "finished_at_utc": "2026-11-15T14:56:26.593+00:00"
+}

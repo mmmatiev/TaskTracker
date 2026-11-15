@@ -1,0 +1,166 @@
+name: task-tracker
+x-app: &app
+  image: task-tracker-app:local
+  build: .
+  init: true
+  security_opt: [no-new-privileges:true]
+  cap_drop: [ALL]
+
+services:
+  web:
+    image: nginx:1.28.2-alpine
+    ports:
+      - "127.0.0.1:${TRACKER_PORT:-8080}:8080"
+    volumes:
+      - ./web:/usr/share/nginx/html:ro
+      - ./infra/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      api:
+        condition: service_healthy
+    networks:
+      web:
+        ipv4_address: 172.29.81.10
+
+  api:
+    <<: *app
+    environment:
+      DB_APP_PASSWORD: ${DB_APP_PASSWORD:?run scripts/init-env.sh}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?run scripts/init-env.sh}
+      MQ_API_PASSWORD: ${MQ_API_PASSWORD:?run scripts/init-env.sh}
+      MQ_HOSTS: rabbit
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/hello', timeout=2)"]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+    depends_on:
+      db-init:
+        condition: service_completed_successfully
+      mq-init:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    networks:
+      web:
+        ipv4_address: 172.29.81.20
+      db:
+        ipv4_address: 172.29.82.20
+      cache:
+        ipv4_address: 172.29.83.20
+      mq:
+        ipv4_address: 172.29.84.20
+
+  worker:
+    <<: *app
+    command: ["python", "-m", "tracker.worker"]
+    environment:
+      MQ_WORKER_PASSWORD: ${MQ_WORKER_PASSWORD:?run scripts/init-env.sh}
+      MQ_HOSTS: rabbit
+    depends_on:
+      mq-init:
+        condition: service_completed_successfully
+    networks:
+      mq:
+        ipv4_address: 172.29.84.21
+
+  db:
+    image: postgres:17.6-bookworm
+    environment:
+      POSTGRES_USER: tracker_admin
+      POSTGRES_PASSWORD: ${DB_ADMIN_PASSWORD:?run scripts/init-env.sh}
+      POSTGRES_DB: tracker
+      POSTGRES_HOST_AUTH_METHOD: scram-sha-256
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "tracker_admin", "-d", "tracker"]
+      interval: 3s
+      timeout: 2s
+      retries: 25
+    networks:
+      db:
+        ipv4_address: 172.29.82.10
+
+  db-init:
+    image: postgres:17.6-bookworm
+    entrypoint: ["bash", "/db/init.sh"]
+    environment:
+      DB_ADMIN_PASSWORD: ${DB_ADMIN_PASSWORD:?run scripts/init-env.sh}
+      DB_APP_PASSWORD: ${DB_APP_PASSWORD:?run scripts/init-env.sh}
+    volumes:
+      - ./db:/db:ro
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      db:
+        ipv4_address: 172.29.82.30
+
+  redis:
+    image: redis:7.4.5-alpine
+    user: redis
+    command:
+      - sh
+      - -ec
+      - |
+        case "$$REDIS_PASSWORD" in ''|*[!A-Za-z0-9_]*) exit 1;; esac
+        umask 077
+        printf 'user default off\nuser tracker_cache on >%s ~tasks:* -@all +get +set +ping\n' "$$REDIS_PASSWORD" > /tmp/tracker.acl
+        exec redis-server --aclfile /tmp/tracker.acl --save "" --appendonly no --maxmemory 64mb --maxmemory-policy allkeys-lru
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?run scripts/init-env.sh}
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli --user tracker_cache ping | grep -qx PONG"]
+      interval: 3s
+      timeout: 2s
+      retries: 20
+    networks:
+      cache:
+        ipv4_address: 172.29.83.10
+
+  rabbit:
+    image: task-tracker-rabbit:local
+    build: ./infra/rabbit
+    hostname: rabbit
+    environment:
+      RABBITMQ_NODENAME: rabbit@rabbit
+      RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS: "+S 2:2"
+      RABBITMQ_CTL_ERL_ARGS: "+S 1:1"
+      MQ_SETUP_PASSWORD: ${MQ_SETUP_PASSWORD:?run scripts/init-env.sh}
+      MQ_API_PASSWORD: ${MQ_API_PASSWORD:?run scripts/init-env.sh}
+      MQ_WORKER_PASSWORD: ${MQ_WORKER_PASSWORD:?run scripts/init-env.sh}
+      MQ_COOKIE: ${MQ_COOKIE:?run scripts/init-env.sh}
+    volumes:
+      - rabbit:/var/lib/rabbitmq
+      - ./infra/rabbit/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro
+    healthcheck:
+      test: ["CMD-SHELL", "rabbitmq-diagnostics -q check_port_listener 5672"]
+      interval: 4s
+      timeout: 8s
+      retries: 30
+    networks:
+      mq:
+        ipv4_address: 172.29.84.10
+
+  mq-init:
+    <<: *app
+    command: ["python", "-m", "tracker.mq"]
+    environment:
+      MQ_HOSTS: rabbit
+      MQ_SETUP_PASSWORD: ${MQ_SETUP_PASSWORD:?run scripts/init-env.sh}
+    depends_on:
+      rabbit:
+        condition: service_healthy
+    networks:
+      mq:
+        ipv4_address: 172.29.84.30
+
+networks:
+  web: {ipam: {config: [{subnet: 172.29.81.0/24}]}}
+  db: {internal: true, ipam: {config: [{subnet: 172.29.82.0/24}]}}
+  cache: {internal: true, ipam: {config: [{subnet: 172.29.83.0/24}]}}
+  mq: {internal: true, ipam: {config: [{subnet: 172.29.84.0/24}]}}
+
+volumes:
+  postgres:
+  rabbit:

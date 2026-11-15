@@ -1,0 +1,12 @@
+Image task-tracker-app:local Built
+Image task-tracker-rabbit:local Built
+
+SERVICE   STATUS                     PORTS
+api       Up 3 seconds (healthy)     
+db        Up 11 minutes (healthy)    5432/tcp
+db-init   Exited (0) 6 seconds ago   
+mq-init   Exited (0) 5 seconds ago   
+rabbit    Up 8 minutes (healthy)     4369/tcp, 5671-5672/tcp, 15691-15692/tcp, 25672/tcp
+redis     Up 6 seconds (healthy)     6379/tcp
+web       Up 11 minutes              127.0.0.1:8080->8080/tcp
+worker    Up 5 seconds

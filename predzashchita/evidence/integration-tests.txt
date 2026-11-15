@@ -1,0 +1,11 @@
+test_completion_is_idempotent_and_history_keeps_snapshot (__main__.TrackerTests.test_completion_is_idempotent_and_history_keeps_snapshot) ... ok
+test_crud_cache_invalidation (__main__.TrackerTests.test_crud_cache_invalidation) ... ok
+test_duplicate_delivery (__main__.TrackerTests.test_duplicate_delivery) ... ok
+test_hello_and_validation (__main__.TrackerTests.test_hello_and_validation) ... ok
+test_outbox_recovery_after_broker_restart (__main__.TrackerTests.test_outbox_recovery_after_broker_restart) ... ok
+test_redis_fallback (__main__.TrackerTests.test_redis_fallback) ... ok
+
+----------------------------------------------------------------------
+Ran 6 tests in 6.522s
+
+OK

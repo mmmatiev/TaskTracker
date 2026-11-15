@@ -1,0 +1,9 @@
+.env
+__pycache__/
+.pytest_cache/
+.venv/
+build/
+runs/
+.DS_Store
+
+/Контур_комплект_предзащиты.zip

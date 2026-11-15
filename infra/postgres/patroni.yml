@@ -1,0 +1,45 @@
+scope: tracker
+namespace: /service/
+restapi:
+  listen: 0.0.0.0:8008
+etcd3:
+  hosts: [etcd:2379]
+bootstrap:
+  initdb:
+    - encoding: UTF8
+    - data-checksums
+  dcs:
+    ttl: 20
+    loop_wait: 4
+    retry_timeout: 6
+    synchronous_mode: 'on'
+    synchronous_mode_strict: true
+    postgresql:
+      use_pg_rewind: true
+      use_slots: true
+      parameters:
+        password_encryption: scram-sha-256
+        max_wal_senders: 8
+        max_replication_slots: 8
+        wal_log_hints: 'on'
+        hot_standby: 'on'
+postgresql:
+  listen: 0.0.0.0:5432
+  data_dir: /var/lib/postgresql/data/pgdata
+  bin_dir: /usr/lib/postgresql/17/bin
+  pg_hba:
+    - local all all peer
+    - host all all 127.0.0.1/32 scram-sha-256
+    - host replication tracker_repl 127.0.0.1/32 scram-sha-256
+    - host replication tracker_repl ::1/128 scram-sha-256
+    - host replication tracker_repl 172.29.85.0/24 scram-sha-256
+    - host postgres tracker_rewind 172.29.85.0/24 scram-sha-256
+    - host all tracker_admin 172.29.85.10/32 scram-sha-256
+    - host tracker tracker_api 172.29.85.10/32 scram-sha-256
+  authentication:
+    superuser:
+      username: tracker_admin
+    replication:
+      username: tracker_repl
+    rewind:
+      username: tracker_rewind

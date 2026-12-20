@@ -758,3 +758,269 @@ def patch_project(project_id: str, request: Request, body: dict):
             return project_dto(updated)
 
         return db.command(conn, actor, request, body, execute)
+
+
+@router.post("/projects/{project_id}/lifecycle")
+def lifecycle_project(project_id: str, request: Request, body: dict):
+    if (
+        not isinstance(body, dict)
+        or set(body) != {"expected_version", "action"}
+        or body["action"] not in ("complete", "reopen", "archive", "restore")
+    ):
+        fail(422, "VALIDATION_ERROR")
+    if not version_ok(body["expected_version"]):
+        fail(422, "VALIDATION_ERROR")
+    with db.connection() as conn:
+        user = owner(conn, request, True)
+        actor = user["user_id"]
+
+        def execute():
+            row = require_project_row(conn, prepare_actor(conn, actor, False), project_id, True)
+            check_version(row, body["expected_version"])
+            action, status = body["action"], row["status"]
+            before = row["status_before_archive"]
+            if action == "complete" and status == "active":
+                status, before = "completed", None
+            elif action == "reopen" and status == "completed":
+                status, before = "active", None
+            elif action == "archive" and status in ("active", "completed"):
+                before, status = status, "archived"
+            elif action == "restore" and status == "archived" and before in ("active", "completed"):
+                status, before = before, None
+            else:
+                fail(409, "INVALID_TRANSITION")
+            conn.execute(
+                """UPDATE project SET status=%s, status_before_archive=%s, version=version+1, updated_at=now()
+                   WHERE id=%s""",
+                (status, before, row["id"]),
+            )
+            updated = conn.execute("SELECT * FROM project WHERE id=%s", (row["id"],)).fetchone()
+            record(conn, actor, "project." + action, row["id"], "project", updated["version"])
+            data = project_dto(updated)
+            data["active_tasks"] = []
+            return data
+
+        return db.command(conn, actor, request, body, execute)
+
+
+@router.get("/projects/{project_id}/sections")
+def get_sections(project_id: str, request: Request, limit: int = 20, cursor: str | None = None):
+    with db.connection() as conn:
+        user = owner(conn, request)
+        return list_sections(
+            conn,
+            user["user_id"],
+            project_id,
+            limit,
+            cursor,
+            request.cookies["__Host-axis_session"],
+        )
+
+
+@router.post("/projects/{project_id}/sections", status_code=201)
+def create_section(project_id: str, request: Request, response: Response, body: dict):
+    if not isinstance(body, dict) or set(body) - {"expected_version", "name", "position"}:
+        fail(422, "VALIDATION_ERROR")
+    if "expected_version" not in body or "name" not in body or not name_ok(body.get("name")):
+        fail(422, "VALIDATION_ERROR")
+    if not version_ok(body["expected_version"]):
+        fail(422, "VALIDATION_ERROR")
+    if "position" in body and not int_ok(body["position"]):
+        fail(422, "VALIDATION_ERROR")
+    with db.connection() as conn:
+        user = owner(conn, request, True)
+        actor = user["user_id"]
+        wid = user["workspace_id"]
+
+        def execute():
+            project = require_project_row(conn, prepare_actor(conn, actor, False), project_id, True)
+            require_mutable(project)
+            check_version(project, body["expected_version"])
+            if "position" in body:
+                position = body["position"]
+            else:
+                current = conn.execute(
+                    """SELECT coalesce(max(sort_order),0) AS n FROM project_section
+                       WHERE workspace_id=%s AND project_id=%s AND archived_at IS NULL""",
+                    (wid, project["id"]),
+                ).fetchone()
+                position = current["n"] + 1
+                if not int_ok(position):
+                    fail(422, "VALIDATION_ERROR")
+            if occupied_position(conn, project["id"], position):
+                fail(409, "VERSION_CONFLICT")
+            sid = uuid.uuid4()
+            conn.execute(
+                """INSERT INTO project_section(id,workspace_id,project_id,name,sort_order)
+                   VALUES(%s,%s,%s,%s,%s)""",
+                (sid, wid, project["id"], body["name"].strip(), position),
+            )
+            conn.execute(
+                "UPDATE project SET version=version+1, updated_at=now() WHERE id=%s",
+                (project["id"],),
+            )
+            section = conn.execute("SELECT * FROM project_section WHERE id=%s", (sid,)).fetchone()
+            updated = conn.execute(
+                "SELECT version FROM project WHERE id=%s", (project["id"],)
+            ).fetchone()
+            record(conn, actor, "section.create", sid, "section", 1)
+            db.record_change(conn, "project", project["id"], updated["version"])
+            data = section_dto(section)
+            data["project_version"] = updated["version"]
+            return data
+
+        result = db.command(conn, actor, request, body, execute)
+        response.headers["Location"] = (
+            "/api/v1/projects/"
+            + str(result["data"]["project_id"])
+            + "/sections/"
+            + str(result["data"]["id"])
+        )
+        return result
+
+
+def load_section(conn, wid, project_id, section_id, lock=False):
+    section_id = parse_uuid(section_id)
+    row = conn.execute(
+        """SELECT * FROM project_section WHERE workspace_id=%s AND project_id=%s AND id=%s
+           AND archived_at IS NULL"""
+        + (" FOR UPDATE" if lock else ""),
+        (wid, project_id, section_id),
+    ).fetchone()
+    if not row:
+        fail(404, "NOT_FOUND")
+    return row
+
+
+def occupied_position(conn, project_id, position):
+    # Call after locking the parent project, as for all mutations of its sections.
+    return conn.execute(
+        """SELECT * FROM project_section WHERE project_id=%s AND sort_order=%s
+           AND archived_at IS NULL FOR UPDATE""",
+        (project_id, position),
+    ).fetchone()
+
+
+@router.patch("/projects/{project_id}/sections/{section_id}")
+def patch_section(project_id: str, section_id: str, request: Request, body: dict):
+    if (
+        not isinstance(body, dict)
+        or set(body) - {"expected_version", "patch", "swap_with"}
+        or not {"expected_version", "patch"} <= set(body)
+        or not isinstance(body["patch"], dict)
+        or not body["patch"]
+        or set(body["patch"]) - {"name", "position"}
+    ):
+        fail(422, "VALIDATION_ERROR")
+    patch = body["patch"]
+    swap = body.get("swap_with")
+    if "swap_with" in body and (
+        "position" not in patch
+        or not isinstance(swap, dict)
+        or set(swap) != {"id", "expected_version"}
+        or not version_ok(swap["expected_version"])
+    ):
+        fail(422, "VALIDATION_ERROR")
+    if "name" in patch and not name_ok(patch["name"]):
+        fail(422, "VALIDATION_ERROR")
+    if "position" in patch and not int_ok(patch["position"]):
+        fail(422, "VALIDATION_ERROR")
+    if not version_ok(body["expected_version"]):
+        fail(422, "VALIDATION_ERROR")
+    with db.connection() as conn:
+        user = owner(conn, request, True)
+        actor, wid = user["user_id"], user["workspace_id"]
+
+        def execute():
+            project = require_project_row(conn, prepare_actor(conn, actor, False), project_id, True)
+            require_mutable(project)
+            row = load_section(conn, wid, project["id"], section_id, True)
+            check_version(row, body["expected_version"])
+            if "position" in patch:
+                other = occupied_position(conn, project["id"], patch["position"])
+                if swap:
+                    if not other or other["id"] == row["id"] or str(other["id"]) != swap["id"]:
+                        fail(409, "VERSION_CONFLICT")
+                    check_version(other, swap["expected_version"])
+                    conn.execute(
+                        """UPDATE project_section SET sort_order=%s, version=version+1,
+                           updated_at=now() WHERE id=%s""",
+                        (row["sort_order"], other["id"]),
+                    )
+                    record(
+                        conn, actor, "section.update", other["id"], "section", other["version"] + 1
+                    )
+                elif other and other["id"] != row["id"]:
+                    fail(409, "VERSION_CONFLICT")
+            conn.execute(
+                """UPDATE project_section SET name=%s, sort_order=%s, version=version+1, updated_at=now()
+                   WHERE id=%s""",
+                (
+                    patch.get("name", row["name"]).strip(),
+                    patch.get("position", row["sort_order"]),
+                    row["id"],
+                ),
+            )
+            updated = conn.execute(
+                "SELECT * FROM project_section WHERE id=%s", (row["id"],)
+            ).fetchone()
+            record(conn, actor, "section.update", row["id"], "section", updated["version"])
+            return section_dto(updated)
+
+        return db.command(conn, actor, request, body, execute)
+
+
+@router.delete("/projects/{project_id}/sections/{section_id}")
+def delete_section(project_id: str, section_id: str, request: Request, body: dict):
+    if (
+        not isinstance(body, dict)
+        or set(body) != {"expected_version", "move_tasks_to_section_id", "expected_task_versions"}
+        or not isinstance(body["expected_task_versions"], list)
+    ):
+        fail(422, "VALIDATION_ERROR")
+    if not version_ok(body["expected_version"]):
+        fail(422, "VALIDATION_ERROR")
+    target = body["move_tasks_to_section_id"]
+    if target is not None:
+        parse_uuid(target, 422)
+    for item in body["expected_task_versions"]:
+        if not isinstance(item, dict) or set(item) != {"id", "version"}:
+            fail(422, "VALIDATION_ERROR")
+        parse_uuid(item["id"], 422)
+        if not version_ok(item["version"]):
+            fail(422, "VALIDATION_ERROR")
+    with db.connection() as conn:
+        user = owner(conn, request, True)
+        actor, wid = user["user_id"], user["workspace_id"]
+
+        def execute():
+            project = require_project_row(conn, prepare_actor(conn, actor, False), project_id, True)
+            require_mutable(project)
+            row = load_section(conn, wid, project["id"], section_id, True)
+            check_version(row, body["expected_version"])
+            if body["expected_task_versions"]:
+                fail(409, "VERSION_CONFLICT")
+            if target is not None:
+                dest = load_section(conn, wid, project["id"], target)
+                if dest["id"] == row["id"]:
+                    fail(422, "VALIDATION_ERROR")
+            conn.execute(
+                """UPDATE project_section SET archived_at=now(), version=version+1, updated_at=now()
+                   WHERE id=%s""",
+                (row["id"],),
+            )
+            updated = conn.execute(
+                "SELECT * FROM project_section WHERE id=%s", (row["id"],)
+            ).fetchone()
+            record(
+                conn, actor, "section.archive", row["id"], "section", updated["version"], "remove"
+            )
+            return {
+                "id": str(row["id"]),
+                "project_id": str(project["id"]),
+                "archived": True,
+                "moved_tasks": 0,
+                "version": updated["version"],
+            }
+
+        return db.command(conn, actor, request, body, execute)

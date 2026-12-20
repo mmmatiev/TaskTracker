@@ -10,7 +10,8 @@ body {
 }
 button,
 input,
-select {
+select,
+textarea {
   font: inherit;
 }
 button {
@@ -28,18 +29,24 @@ button:disabled {
 }
 button:focus-visible,
 input:focus-visible,
-select:focus-visible {
+select:focus-visible,
+textarea:focus-visible {
   outline: 3px solid #bcbcff;
   outline-offset: 2px;
 }
 input,
-select {
+select,
+textarea {
   width: 100%;
   padding: 10px 12px;
   border: 1px solid var(--line);
   background: white;
   color: var(--ink);
   border-radius: 8px;
+}
+textarea {
+  resize: vertical;
+  min-height: 96px;
 }
 label {
   display: grid;
@@ -323,5 +330,175 @@ hr {
   }
   .empty {
     padding: 45px 20px;
+  }
+  .dialog {
+    width: 100%;
+    min-height: 100%;
+    border-radius: 0;
+  }
+  input,
+  select,
+  textarea {
+    font-size: 16px;
+  }
+  .pr-line button,
+  .nav,
+  .project-row {
+    min-height: 44px;
+  }
+}
+.project-nav {
+  display: grid;
+  gap: 10px;
+}
+.search-label {
+  margin: 0;
+  font-size: 12px;
+}
+.full {
+  width: 100%;
+}
+.project-list {
+  display: grid;
+  gap: 6px;
+  max-height: 42vh;
+  overflow: auto;
+}
+.project-row {
+  width: 100%;
+  display: grid;
+  gap: 4px;
+  text-align: left;
+  background: white;
+  color: var(--ink);
+  border: 1px solid var(--line);
+  padding: 10px 12px;
+}
+.project-row.chosen {
+  border-color: var(--accent);
+  background: var(--soft);
+}
+.project-row small {
+  display: block;
+}
+.project-block {
+  margin-top: 16px;
+}
+.empty.compact {
+  padding: 36px 16px;
+}
+.pr-section {
+  font-size: 13px;
+  color: var(--muted);
+  padding: 12px 0 4px;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+.pr-section-block {
+  border-top: 1px solid var(--line);
+  padding-top: 4px;
+}
+.pr-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 13px;
+  margin: 8px 0;
+}
+.pr-line strong {
+  flex: 1 1 130px;
+  min-width: 0;
+}
+.pr-line button {
+  color: var(--accent);
+  padding: 6px 9px;
+  border-radius: var(--radius-sm);
+  background: var(--fog);
+  min-height: 34px;
+}
+.pr-form label {
+  display: grid;
+  gap: 7px;
+}
+.pr-form .pr-line input {
+  flex: 1 1 145px;
+  margin: 0;
+}
+.due-box {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 12px 14px 4px;
+  margin: 16px 0;
+}
+.due-box legend {
+  padding: 0 6px;
+  font-weight: 700;
+}
+.inline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 500;
+  margin: 8px 0;
+}
+.inline input {
+  width: auto;
+}
+.overlay {
+  position: fixed;
+  inset: 0;
+  background: #1f233666;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  z-index: 20;
+  overflow: auto;
+}
+.dialog {
+  width: min(100%, 640px);
+  max-height: min(92vh, 900px);
+  overflow: auto;
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 22px;
+  box-shadow: var(--shadow);
+}
+.dialog-head,
+.dialog-actions {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.dialog-actions {
+  margin-top: 18px;
+  justify-content: flex-end;
+}
+.md {
+  line-height: 1.55;
+}
+.md pre {
+  overflow: auto;
+  background: var(--fog);
+  border-radius: 8px;
+  padding: 12px;
+}
+.md a,
+.pr-sources a {
+  color: var(--accent);
+}
+.notice button {
+  margin: 8px 8px 0 0;
+}
+@media (max-width: 760px) {
+  .project-list {
+    max-height: 28vh;
+  }
+  .overlay {
+    padding: 0;
+    align-items: stretch;
   }
 }

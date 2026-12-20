@@ -129,8 +129,15 @@ def validate_grants(conn, wid, grants):
             fail(422, "VALIDATION_ERROR")
         if kind == "workspace" and sid != wid:
             fail(422, "VALIDATION_ERROR")
-        if kind in ("project", "task"):
-            fail(422, "VALIDATION_ERROR")  # Objects are introduced in stages 3.2 and 3.3.
+        if kind == "task":
+            fail(422, "VALIDATION_ERROR")  # Task objects are introduced in stage 3.3.
+        if (
+            kind == "project"
+            and not conn.execute(
+                "SELECT 1 FROM project WHERE id=%s AND workspace_id=%s", (sid, wid)
+            ).fetchone()
+        ):
+            fail(422, "VALIDATION_ERROR")
         if (
             kind == "participant"
             and not conn.execute(

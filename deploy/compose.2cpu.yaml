@@ -1,0 +1,12 @@
+# Optional Docker Desktop rehearsal. Share two logical CPUs across all eight services.
+x-two-cpus: &two-cpus
+  cpuset: "0-1"
+services:
+  edge: *two-cpus
+  web: *two-cpus
+  mcp: *two-cpus
+  core: *two-cpus
+  worker: *two-cpus
+  postgres: *two-cpus
+  redis: *two-cpus
+  rabbitmq: *two-cpus

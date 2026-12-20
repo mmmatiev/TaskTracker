@@ -1,0 +1,70 @@
+.ed-expand { margin-left:auto }
+.ed-form { display:grid; grid-template-columns:minmax(0,1fr); gap:9px; color:var(--ink); font-size:13px }
+.ed-form [hidden] { display:none!important }
+.ed-form :is(input,textarea,select) { font:inherit; font-size:var(--body); color:var(--ink); border:1px solid var(--stroke); padding:7px 9px; border-radius:var(--radius-sm); background:var(--bg); box-sizing:border-box; width:100%; min-width:0 }
+.ed-form input:not([type=checkbox]), .ed-form select { min-height:36px }
+.ed-form :is(input,textarea,select):focus { outline:2px solid var(--accent); outline-offset:1px }
+.ed-form textarea { resize:vertical; line-height:1.55 }
+.ed-form .ed-title, .ed-form [name=description] { border:none; padding:4px 2px; margin:0 }
+.ed-form .ed-title { font-size:21px; font-weight:600; letter-spacing:-.4px }
+.ed-form :is(.ed-title,[name=description]):focus { outline:none; box-shadow:0 2px 0 var(--accent); border-radius:0 }
+.ed-grid { display:grid; gap:var(--s3); grid-template-columns:repeat(2,minmax(0,1fr)) }
+.ed-grid label,.ed-criteria,.ed-choice { display:grid; gap:5px; font-size:var(--small); font-weight:500; color:var(--muted); min-width:0 }
+.ed-grid label :is(input,textarea,select) { font-weight:400 }
+.ed-choice { color:var(--ink); background:var(--soft); padding:10px; border-radius:var(--radius) }
+.ed-times { margin-bottom:6px; align-items:end }
+.ed-grid label:only-child { grid-column:1/-1 }
+.ed-status, .ed-item, .ed-form footer, .ed-form .ed-add { display:flex; align-items:center; gap:var(--s2) }
+.ed-form footer { border-top:1px solid var(--line); padding-top:14px; margin-top:4px }
+.ed-form .ed-clear, .ed-form .ed-add { font-size:13px; color:var(--accent); cursor:pointer; padding:3px 0; background:none; border:none; justify-self:start }
+.ed-clear { margin-left:auto }
+.ed-form .ed-clear:hover, .ed-form .ed-add:hover { text-decoration:underline }
+.ed-items:empty, .ed-error:empty { display:none }
+.ed-item + .ed-item { margin-top:5px }
+.ed-form input[type=checkbox] { width:16px; height:16px; flex:none; accent-color:var(--accent) }
+.ed-item input:checked + input { color:var(--muted); text-decoration:line-through }
+.ed-error { color:var(--danger) }
+.ed-form footer { justify-content:flex-end }
+#dialog.expanded:has(.ed-form) { width:min(920px,95vw); max-width:95vw }
+#dialog.expanded .ed-form [name=description] { min-height:145px }
+.ed-form small,.ed-due,.ed-progress { color:var(--muted); font-size:var(--small) }
+.ed-status { width:fit-content; color:var(--muted) }
+.ed-status:has(input) { cursor:pointer }
+.ed-form summary { cursor:pointer; padding:7px 0; font-weight:500; color:var(--ink) }
+.ed-form summary:hover,.ed-form summary::marker { color:var(--accent) }
+.ed-form details:first-of-type { margin-top:5px; padding-top:7px; border-top:1px solid var(--line) }
+.ed-form [name=due] { max-width:210px }
+.ed-form [name=description] { background:var(--fog); padding:8px }
+.ed-form .ed-add { margin-top:4px }
+@media(min-width:741px) {
+  .ed-grid:has([name=agent]) { grid-template-columns:minmax(0,1fr) minmax(0,.9fr) minmax(150px,1.15fr) minmax(140px,1.1fr); gap:var(--s2) }
+}
+@media(max-width:740px) {
+  .ed-expand { display:none!important }
+  .ed-form :is(input,select,textarea):not(.ed-title) { font-size:16px }
+  .ed-grid { gap:var(--s2) }
+  .ed-form .ed-clear, .ed-form .ed-add { min-height:44px }
+
+  .ed-form summary,.ed-status { padding:12px 0; min-height:44px }
+  .ed-form input:not([type=checkbox]),.ed-form select { min-height:44px }
+  #inside .ed-form .ed-title { font-size:20px }
+}
+@media(max-width:400px) {
+  .ed-grid label:has([name=day]),.ed-grid label:has([name=priority]) { grid-column:1/-1 }
+  .ed-form :is(select,input) { padding-inline:5px }
+}
+
+.ed-form :is(input,textarea)::placeholder { color:var(--muted); opacity:1 }
+.ed-form :is(input,select,textarea):disabled { color:var(--muted); background:var(--fog); cursor:not-allowed }
+.ed-form :is(input,select,textarea):is(:user-invalid,[aria-invalid=true]) { box-shadow:0 2px 0 var(--danger) }
+.ed-form .ed-error:not(:empty) { padding:8px 10px; background:color-mix(in srgb,var(--danger) 8%,var(--bg)); border-radius:var(--radius) }
+.ed-form details[open] > summary { color:var(--accent) }
+.ed-form .ed-item button:hover { color:var(--danger) }
+.ed-form footer { flex-wrap:wrap; padding-bottom:env(safe-area-inset-bottom) }
+@media (prefers-reduced-motion:no-preference) {
+  .ed-form :is(input,textarea,select,summary) { transition:color var(--fast),border-color var(--fast),box-shadow var(--fast) }
+}
+
+.ed-form footer { position:sticky; bottom:0; z-index:2; background:var(--bg); padding-block:10px max(10px,env(safe-area-inset-bottom)) }
+.ed-form :is(input,textarea,select,summary) { scroll-margin-block:14px 90px }
+.ed-form .ed-grid label:only-child,.ed-form .ed-grid label:has(+label[hidden]) {grid-column:1/-1}

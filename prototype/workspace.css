@@ -1,0 +1,23 @@
+.ws-panel h3{margin:24px 0 12px;font-size:16px}
+.ws-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.ws-grid label,.ws-login label{display:grid;gap:6px;min-width:0;font-size:13px;color:var(--muted)}
+.ws-grid input,.ws-grid select,.ws-login input{background:var(--bg);color:var(--ink);border:1px solid var(--stroke);border-radius:var(--radius-sm);padding:7px;min-width:0;width:100%;height:40px}
+.param .ws-grid select{margin-top:0}
+.ws-panel fieldset{margin:16px 0 0;padding:10px 0;border:none;display:flex;gap:8px;flex-wrap:wrap}
+.ws-panel legend{color:var(--muted);font-size:13px}
+.ws-panel fieldset label{display:flex;align-items:center;min-height:36px}
+.ws-panel .late{color:var(--danger)}
+#ownerLogin{height:100dvh;background:var(--fog);display:grid;place-items:center;overflow:auto;padding:16px}
+#ownerLogin .ws-login{padding:clamp(18px,4vw,36px);background:var(--bg);border:1px solid var(--line);border-radius:var(--radius-lg);box-shadow:var(--shadow);width:min(420px,100%);min-width:0}
+.ws-login{display:grid;gap:16px}
+.ws-login strong{color:var(--accent);font-size:16px}
+.ws-login h1{font-size:var(--title);line-height:1.2}
+.ws-login p{margin:0}
+.ws-login p:empty{display:none}
+.ws-login summary,.ws-panel summary,#filterBox summary{cursor:pointer;color:var(--accent);padding-block:8px}
+#filterBox{margin:4px var(--pad) 0;color:var(--muted);max-height:40%;overflow:auto;flex-shrink:0}
+#lost button{padding:5px}
+#work .cal-head,.cal-controls strong{overflow-wrap:anywhere;min-width:0}
+@media(max-width:740px){.ws-grid input,.ws-grid select,.ws-login input{font-size:16px}.ws-panel .choices button{min-height:44px}}
+@media(max-width:430px){.ws-panel .ws-grid{grid-template-columns:1fr}#filterBox{margin-inline:14px}}
+

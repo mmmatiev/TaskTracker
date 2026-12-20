@@ -1,0 +1,108 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Axis Vector · расчёт дат серии · v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["type", "schema_version", "event_id", "occurred_at", "correlation_id", "causation_id", "payload"],
+  "properties": {
+    "type": { "enum": ["series.expand", "series.expanded"] },
+    "schema_version": { "const": 1 },
+    "event_id": { "$ref": "#/$defs/id" },
+    "occurred_at": { "type": "string", "format": "date-time", "pattern": "(Z|[+-][0-9]{2}:[0-9]{2})$" },
+    "correlation_id": { "$ref": "#/$defs/id" },
+    "causation_id": { "$ref": "#/$defs/id" },
+    "payload": { "type": "object" }
+  },
+  "if": { "properties": { "type": { "const": "series.expand" } } },
+  "then": { "properties": { "payload": { "$ref": "#/$defs/job" } } },
+  "else": { "properties": { "payload": { "$ref": "#/$defs/result" } } },
+  "$defs": {
+    "id": { "type": "string", "format": "uuid", "pattern": "^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$" },
+    "day": { "type": "string", "format": "date", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+    "days": { "type": "array", "uniqueItems": true, "maxItems": 31, "items": { "$ref": "#/$defs/day" } },
+    "window": {
+      "type": "object",
+      "required": ["series_id", "series_version", "from_date", "until_date"],
+      "properties": {
+        "series_id": { "$ref": "#/$defs/id" },
+        "series_version": { "type": "integer", "minimum": 1 },
+        "from_date": { "$ref": "#/$defs/day" },
+        "until_date": { "$ref": "#/$defs/day" }
+      }
+    },
+    "job": {
+      "type": "object",
+      "allOf": [{ "$ref": "#/$defs/window" }],
+      "unevaluatedProperties": false,
+      "required": ["frequency", "timezone", "start_date", "end_date", "skip_dates"],
+      "properties": {
+        "frequency": { "enum": ["daily", "weekly", "monthly"] },
+        "timezone": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "start_date": { "$ref": "#/$defs/day" },
+        "end_date": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/day" }] },
+        "skip_dates": { "$ref": "#/$defs/days" }
+      },
+      "oneOf": [
+        { "properties": { "frequency": { "const": "daily" } } },
+        {
+          "required": ["weekdays"],
+          "properties": {
+            "frequency": { "const": "weekly" },
+            "weekdays": { "type": "array", "uniqueItems": true, "minItems": 1, "maxItems": 7, "items": { "type": "integer", "minimum": 1, "maximum": 7 } }
+          }
+        },
+        {
+          "required": ["month_day"],
+          "properties": {
+            "frequency": { "const": "monthly" },
+            "month_day": { "type": "integer", "minimum": 1, "maximum": 31 }
+          }
+        }
+      ]
+    },
+    "result": {
+      "type": "object",
+      "allOf": [{ "$ref": "#/$defs/window" }],
+      "unevaluatedProperties": false,
+      "required": ["dates"],
+      "properties": { "dates": { "$ref": "#/$defs/days" } }
+    }
+  },
+  "examples": [
+    {
+      "type": "series.expand",
+      "schema_version": 1,
+      "event_id": "d32026e0-0bec-43ba-983c-4be869aecda0",
+      "occurred_at": "2026-12-19T06:30:00Z",
+      "correlation_id": "28af82aa-da46-4b03-bbab-dfba5840eff8",
+      "causation_id": "10184392-e343-491f-af6f-c6a3962bf35c",
+      "payload": {
+        "series_id": "333e2d4b-69a5-4046-8c83-bffad8981d06",
+        "series_version": 3,
+        "from_date": "2026-12-21",
+        "until_date": "2026-12-28",
+        "frequency": "weekly",
+        "weekdays": [1, 3, 5],
+        "timezone": "Europe/Moscow",
+        "start_date": "2026-12-14",
+        "end_date": null,
+        "skip_dates": ["2026-12-23"]
+      }
+    },
+    {
+      "type": "series.expanded",
+      "schema_version": 1,
+      "event_id": "8ed7333c-c820-4244-af95-f739ce01029a",
+      "occurred_at": "2026-12-19T06:30:01Z",
+      "correlation_id": "28af82aa-da46-4b03-bbab-dfba5840eff8",
+      "causation_id": "d32026e0-0bec-43ba-983c-4be869aecda0",
+      "payload": {
+        "series_id": "333e2d4b-69a5-4046-8c83-bffad8981d06",
+        "series_version": 3,
+        "from_date": "2026-12-21",
+        "until_date": "2026-12-28",
+        "dates": ["2026-12-21", "2026-12-25"]
+      }
+    }
+  ]
+}

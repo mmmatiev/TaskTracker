@@ -1,0 +1,138 @@
+.ag-agent {
+  --ag-tint:color-mix(in srgb,var(--warning) 7%,var(--bg));
+  --ag-edge:color-mix(in srgb,var(--warning) 28%,var(--bg));
+  color:var(--ink); font-size:13px; line-height:1.5; min-width:0;
+  overflow-wrap:anywhere; container-type:inline-size;
+}
+.ag-agent * { box-sizing:border-box }
+.ag-agent :is(button,input,textarea,select) { font:inherit; color:inherit }
+.ag-agent button { cursor:pointer }
+.ag-agent button:disabled { opacity:.5; cursor:default }
+.ag-agent .ag-line { display:flex; flex-wrap:wrap; align-items:center; gap:7px }
+.ag-agent .ag-grow { flex:1; min-width:0 }
+.ag-agent .ag-start { align-items:flex-start }
+.ag-agent .ag-meta { font-size:var(--small); color:var(--muted); font-weight:400 }
+.ag-agent .ag-badge {
+  display:inline-flex; align-items:center; justify-content:center;
+  height:29px; width:29px; flex:none; border-radius:50%;
+  background:var(--soft); color:var(--accent); font-size:13px; font-weight:650
+}
+.ag-agent .ag-alt { background:color-mix(in srgb,var(--success) 12%,var(--bg)); color:var(--success) }
+.ag-agent .ag-btn {
+  display:inline-flex; align-items:center; justify-content:center; gap:5px;
+  min-height:30px; border:1px solid var(--line); padding:4px 10px; border-radius:var(--radius-sm);
+  font-size:var(--small); line-height:1.4; font-weight:500; background:var(--bg);
+}
+.ag-agent .ag-btn:hover { background:var(--hover) }
+.ag-agent .ag-main { background:var(--accent); color:var(--on-accent); border-color:transparent }
+.ag-agent .ag-main:hover { background:color-mix(in srgb,var(--accent) 90%,var(--ink)) }
+.ag-agent :is(.ag-tag,.ag-btn).ag-danger { color:var(--danger) }
+.ag-agent .ag-link {
+  display:inline-block; text-align:left; color:var(--accent); background:none; border:none;
+  padding:0; font-size:var(--small); font-weight:500;
+}
+.ag-agent .ag-link:hover { text-decoration:underline }
+.ag-agent .ag-title { color:inherit; font-size:13px; font-weight:600 }
+.ag-agent .ag-question {
+  border-radius:var(--radius); border:1px solid var(--ag-edge); padding:13px 15px;
+  background:var(--ag-tint); color:var(--ink);
+}
+.ag-agent .ag-question .ag-meta { color:color-mix(in srgb,var(--muted) 72%,var(--ink)) }
+.ag-agent .ag-text { margin:9px 0; font-size:var(--body); font-weight:500 }
+.ag-agent .ag-input {
+  width:100%; min-width:0; border-radius:var(--radius-sm); padding:6px 9px;
+  border:1px solid var(--stroke); background:var(--bg); resize:vertical;
+}
+.ag-agent :is(button,summary,a):focus-visible, .ag-agent .ag-input:focus { outline:2px solid var(--accent); outline-offset:1px }
+.ag-agent .ag-section { border-top:1px solid var(--line); padding:14px 0 }
+.ag-agent .ag-gap { margin-top:10px }
+.ag-agent .ag-card { padding:14px; border:1px solid var(--line); border-radius:var(--radius); margin-bottom:12px }
+.ag-agent .ag-note { background:var(--fog); border-radius:var(--radius); padding:10px 12px; margin:9px 0 }
+.ag-agent .ag-list {
+  border:none; display:flex; text-align:left; align-items:center; gap:var(--s3);
+  width:100%; background:transparent; padding:14px 6px; border-bottom:1px solid var(--line)
+}
+.ag-agent .ag-list:hover { background:var(--hover) }
+.ag-agent .ag-list span { display:block }
+.ag-agent .ag-list .ag-badge { display:inline-flex }
+.ag-agent .ag-tag { color:var(--accent); font-size:var(--small); font-weight:500 }
+.ag-agent .ag-warm { color:var(--warning) }
+.ag-agent summary { cursor:pointer; font-weight:500; font-size:13px }
+.ag-agent .ag-event { padding:8px 0; border-bottom:1px solid var(--line); white-space:pre-line }
+.ag-agent .ag-result { white-space:pre-line; margin:10px 0 }
+.ag-agent .ag-empty { text-align:center; padding:50px 10px; color:var(--muted) }
+@container (max-width:345px) {
+  .ag-agent .ag-list { gap:var(--s2); padding:12px 0 }
+  .ag-agent .ag-question { padding:12px }
+  .ag-agent .ag-list { display:grid; grid-template-columns:auto minmax(0,1fr) auto; gap:4px 8px }
+  .ag-agent .ag-list .ag-tag { grid-column:2; justify-self:start }
+  .ag-agent .ag-list svg { grid-area:1/3/3/4 }
+}
+@media (pointer:coarse) {
+  .ag-agent :is(.ag-btn,.ag-link,summary) { min-height:44px }
+  .ag-agent .ag-input { font-size:16px }
+}
+.ag-page { max-width:790px; margin:auto; padding:24px clamp(14px,4vw,36px) }
+.ag-agent .ag-head { margin:13px 0 6px; font-size:21px; line-height:1.28; letter-spacing:-.4px }
+.ag-agent .ag-icon { width:30px; height:30px; display:inline-grid; place-items:center; background:none; border:none; border-radius:6px; color:var(--muted) }
+.ag-agent .ag-icon:hover { background:var(--hover) }
+.ag-agent .ag-summary { background:var(--ag-tint); color:var(--warning); border:1px solid var(--ag-edge); border-radius:var(--radius); width:100%; padding:11px 13px; font-weight:500; text-align:left }
+.ag-agent .ag-today { margin-bottom:12px }
+.ag-agent .ag-heading { margin:0; width:100%; min-height:36px; text-align:left; font-weight:600; color:var(--warning); font-size:13px }
+.ag-agent .ag-today .ag-question { padding:8px 11px }
+.ag-agent .ag-today .ag-text { margin:5px 0 7px; font-size:13px }
+.ag-agent .ag-more { border:none; margin:0; padding:4px 2px 0 }
+.ag-agent .ag-tabs { display:flex; gap:clamp(8px,4cqw,22px); margin:14px 0; border-bottom:1px solid var(--line) }
+.ag-tabs button { padding:8px 1px; border-bottom:2px solid transparent; color:var(--muted); font-weight:500 }
+.ag-tabs button[aria-pressed=true] { border-color:currentColor; color:var(--accent) }
+.ag-agent .ag-actions { position:sticky; bottom:0; padding:10px 0; border-top:1px solid var(--line); background:var(--bg) }
+.ag-actions .ag-btn { min-height:38px; flex:auto }
+.ag-agent .ag-settings summary { padding-top:var(--small); color:var(--muted) }
+.ag-agent .ag-alert:not(:empty) { padding:8px 0 }
+@container (max-width:345px) {
+  .ag-agent .ag-card { padding:10px }
+  .ag-agent .ag-tabs button { font-size:var(--small) }
+  .ag-agent .ag-actions .ag-btn { padding-inline:5px; flex:1 }
+  .ag-agent .ag-today .ag-badge { display:none }
+  .ag-agent .ag-today .ag-question input.ag-input { min-width:0 }
+  .ag-agent .ag-question .ag-btn svg { display:none }
+}
+@media (max-width:740px) {
+  .ag-agent :is(.ag-tabs button,.ag-heading,summary) { min-height:44px }
+  .ag-agent .ag-today .ag-title { min-height:26px }
+  .ag-agent .ag-today .ag-more { padding:0 }
+}
+
+.ag-agent .ag-list .ag-tag { max-width:42%; text-align:right }
+.ag-agent .ag-list .ag-decision { font-weight:600 }
+.ag-agent .ag-card { background:var(--bg) }
+.ag-agent .ag-ok { color:var(--success) }
+.ag-agent .ag-result a, .ag-agent summary:hover, .ag-tabs button:hover { color:var(--accent) }
+.ag-agent .ag-input::placeholder { color:var(--muted); opacity:1 }
+.ag-agent .ag-input[aria-invalid=true], .ag-agent textarea:user-invalid { border-color:var(--danger) }
+.ag-agent .ag-alert { color:var(--danger) }
+.ag-agent .ag-summary:hover, .ag-agent .ag-question:focus-within { border-color:var(--warning) }
+.ag-agent .ag-actions { padding-bottom:max(10px,env(safe-area-inset-bottom)) }
+.ag-agent:has(.ag-actions) :is(button,summary,a) { scroll-margin-block-end:86px }
+@container (max-width:345px) {
+  .ag-agent .ag-list .ag-tag { max-width:none; text-align:left }
+}
+@container (max-width:270px) {
+  .ag-agent .ag-question .ag-input { flex-basis:100% }
+  .ag-agent .ag-question .ag-btn { width:100% }
+}
+@media (prefers-reduced-motion:no-preference) {
+  .ag-agent :is(button,.ag-input,.ag-question) { transition:background-color var(--fast),border-color var(--fast),color var(--fast) }
+  .ag-agent .ag-new { animation:ag-arrival var(--motion) ease-out }
+}
+@keyframes ag-arrival {
+  from { box-shadow:inset 3px 0 var(--warning); background-color:var(--soft) }
+}
+.ag-config { display:grid; gap:10px }
+.ag-config fieldset { border:1px solid var(--line); border-radius:var(--radius); padding:8px 12px; min-width:0 }
+.ag-config legend { font-weight:600 }
+.ag-config .ag-check { display:flex; gap:9px; align-items:center; min-height:32px; cursor:pointer }
+.ag-config .ag-check input { flex:none; width:16px; height:16px; accent-color:var(--accent) }
+.ag-config .ag-check:has(:disabled) { color:var(--muted) }
+.ag-config label .ag-input { display:block; margin-top:4px }
+@media (pointer:coarse) { .ag-config .ag-check { min-height:44px } }

@@ -1,4 +1,0 @@
-[
-{"name":"task.history.ready","type":"quorum","leader":"rabbit@rabbit","members":["rabbit@rabbit","rabbit@rabbit2","rabbit@rabbit3"],"online":["rabbit@rabbit","rabbit@rabbit2","rabbit@rabbit3"]}
-,{"name":"task.completed","type":"quorum","leader":"rabbit@rabbit","members":["rabbit@rabbit","rabbit@rabbit2","rabbit@rabbit3"],"online":["rabbit@rabbit","rabbit@rabbit2","rabbit@rabbit3"]}
-]

@@ -47,6 +47,41 @@ def audit(conn, actor_id, action, target_id=None):
     )
 
 
+def record_change(conn, entity_kind, entity_id, entity_version, action="upsert"):
+    row = conn.execute(
+        "UPDATE workspace SET change_position=change_position+1 RETURNING id, change_position"
+    ).fetchone()
+    conn.execute(
+        """INSERT INTO change_entry(workspace_id,position,entity_kind,entity_id,entity_version,
+        action,operation_id) VALUES(%s,%s,%s,%s,%s,%s,%s)""",
+        (
+            row["id"],
+            row["change_position"],
+            entity_kind,
+            entity_id,
+            entity_version,
+            action,
+            operation_id.get(),
+        ),
+    )
+
+
+def project_versions(operation, data):
+    method, path = operation.split(" ", 1)
+    if path.endswith("/context"):
+        return [
+            dict(resource_type="project", id=data["project_id"], version=data["project_version"])
+        ]
+    if "/sections/" in path:
+        return [dict(resource_type="section", id=data["id"], version=data["version"])]
+    if path.endswith("/sections") and method == "POST":
+        return [
+            dict(resource_type="section", id=data["id"], version=data["version"]),
+            dict(resource_type="project", id=data["project_id"], version=data["project_version"]),
+        ]
+    return [dict(resource_type="project", id=data["id"], version=data["version"])]
+
+
 def command(conn, actor_id, request, body, execute):
     try:
         key = UUID(request.headers.get("idempotency-key", ""))
@@ -90,6 +125,13 @@ def command(conn, actor_id, request, body, execute):
         versions.append(
             dict(resource_type="workspace", id=str(wid), version=data["workspace_version"])
         )
+    elif "/api/v1/projects" in path:
+        versions = project_versions(operation, data)
+        if "/sections/" in path and "swap_with" in body:
+            swap = body["swap_with"]
+            versions.append(
+                dict(resource_type="section", id=swap["id"], version=swap["expected_version"] + 1)
+            )
     elif "version" in data or "agent_version" in data:
         versions.append(
             dict(
@@ -109,7 +151,10 @@ def command(conn, actor_id, request, body, execute):
         safe = data.copy()
         del safe["secret"]
         saved = dict(result, data=dict(safe, secret_already_issued=True))
-    status = 201 if operation == "POST /api/v1/agents" else 200
+    created = operation in ("POST /api/v1/agents", "POST /api/v1/projects") or (
+        operation.startswith("POST /api/v1/projects/") and operation.endswith("/sections")
+    )
+    status = 201 if created else 200
     conn.execute(
         """INSERT INTO command_receipt(workspace_id,actor_id,operation,idempotency_key,
         fingerprint,operation_id,result,response_status)

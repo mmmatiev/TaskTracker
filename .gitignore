@@ -7,3 +7,16 @@ runs/
 .DS_Store
 
 /Контур_комплект_предзащиты.zip
+
+# Local installation and tooling
+/deploy/.local/
+/deploy/.bootstrap.*
+.env.*
+!.env.example
+*.key
+*.pem
+*.p12
+node_modules/
+dist/
+.ruff_cache/
+*.egg-info/

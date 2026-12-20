@@ -1,0 +1,10 @@
+.git
+**/.env
+**/.local
+**/.bootstrap.*
+**/*.key
+**/*.pem
+**/*.password
+**/node_modules
+**/.venv
+runs

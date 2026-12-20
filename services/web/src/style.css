@@ -1,0 +1,108 @@
+* {
+  box-sizing:border-box
+}
+body {
+  margin:0
+}
+.app {
+  min-height:100vh;
+  display:flex;
+  flex-direction:column
+}
+header,footer {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  padding:24px clamp(24px,6vw,80px)
+}
+header {
+  border-bottom:1px solid var(--line);
+  background:var(--bg)
+}
+.brand {
+  display:flex;
+  align-items:center;
+  gap:10px;
+  font-weight:700;
+  font-size:16px;
+  letter-spacing:-.02em
+}
+.mark {
+  display:grid;
+  place-items:center;
+  width:32px;
+  height:32px;
+  border-radius:9px;
+  background:var(--accent);
+  color:white;
+  font-size:21px
+}
+.stage {
+  color:var(--muted);
+  font-size:12px
+}
+main {
+  width:min(100% - 48px,720px);
+  margin:auto;
+  padding:100px 0
+}
+.eyebrow {
+  display:flex;
+  align-items:center;
+  gap:8px;
+  color:var(--accent);
+  font-size:12px;
+  font-weight:700;
+  letter-spacing:.1em
+}
+.dot {
+  width:7px;
+  height:7px;
+  border-radius:50%;
+  background:var(--accent)
+}
+h1 {
+  font-size:clamp(36px,6vw,60px);
+  line-height:1.12;
+  letter-spacing:-.045em;
+  margin:24px 0
+}
+h1 span {
+  color:var(--accent)
+}
+main>p {
+  max-width:480px;
+  color:var(--muted);
+  font-size:18px;
+  line-height:1.6
+}
+.notice {
+  align-items:center;
+  background:var(--fog);
+  display:flex;
+  gap:16px;
+  margin-top:48px;
+  padding:20px 24px;
+  border:1px solid var(--line);
+  border-radius:16px;
+  max-width:540px
+}
+button {
+  background:var(--accent);
+  color:var(--on-accent);
+  font:inherit;
+  font-weight:600;
+  padding:12px 20px;
+  border:none;
+  border-radius:var(--radius);
+  cursor:pointer;
+}
+button:disabled { opacity:.7; cursor:progress }
+button:focus-visible { outline:3px solid var(--accent); outline-offset:3px }
+output { color:var(--muted); overflow-wrap:anywhere; }
+footer { color:var(--muted); font-size:12px; border-top:1px solid var(--line) }
+footer span:first-child { font-weight:700; letter-spacing:.08em }
+@media (max-width: 500px) {
+  main { padding:56px 0 }
+  .notice, footer { gap:16px; align-items:flex-start; flex-direction:column }
+}

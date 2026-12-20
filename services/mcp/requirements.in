@@ -1,0 +1,6 @@
+mcp==1.9.4
+uvicorn==0.34.3
+
+pydantic==2.11.7
+starlette==0.46.2
+sse-starlette==2.3.6

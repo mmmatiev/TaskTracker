@@ -1,0 +1,78 @@
+"""Full rehearsal on a fresh isolated Compose project. Never target the daily stack."""
+import os
+import secrets
+import subprocess
+from smoke import compose, execute, readiness, require, routes, smoke
+
+PROJECT = "axis-test-" + secrets.token_hex(5)
+
+
+def db(sql):
+    return execute("postgres", "psql", "-XAt", "-U", "axis_admin", "-d", "axis",
+                   "-v", "ON_ERROR_STOP=1", "-c", sql).strip()
+
+
+def migrate(*args):
+    compose("run", "--rm", "--no-deps", "core", "alembic", *args, capture=False)
+
+
+def exercise():
+    subprocess.run(["./start.sh"], check=True)
+    subprocess.run(["../tests/schema.sh", "../services/core/migrations/001_initial.sql"], check=True)
+    # This project has just been created for this test with a random name and new volumes.
+    compose("stop", "core")
+    migrate("downgrade", "base")
+    require(db("SELECT to_regclass('public.workspace') IS NULL") == "t", "Downgrade failed")
+    migrate("upgrade", "head")
+    print("Alembic 001 → base → 001 OK")
+
+    for profile in ("daily", "defense", "local"):
+        os.environ["AXIS_PROFILE"] = profile
+        compose("up", "-d", "--no-deps", "--wait", "--wait-timeout", "60", "core")
+        routes(profile)
+        print("Profile OK", profile)
+
+    for name in ("postgres", "redis", "rabbitmq"):
+        print("Stop / restore", name)
+        try:
+            compose("stop", name)
+            readiness(failed=name)
+        finally:
+            compose("start", name)
+        readiness()
+    # Check the consumer has really reconnected, independently of Core's health.
+    execute("worker", "python", "-c", """
+import socket, time
+for _ in range(45):
+    with socket.create_connection(('127.0.0.1',8765), 3) as sock:
+        if sock.recv(2) == b'OK':
+            break
+    time.sleep(1)
+else:
+    raise RuntimeError('Worker did not reconnect')
+""")
+    print("Worker reconnected")
+    marker = secrets.token_hex(16)
+    db(f"CREATE TABLE stage2_marker (value text); INSERT INTO stage2_marker VALUES ('{marker}')")
+    compose("down")
+    compose("up", "-d", "--wait", "--wait-timeout", "150")
+    require(db("SELECT value FROM stage2_marker") == marker, "Volume persistence failed")
+    db("DROP TABLE stage2_marker")
+    print("Volume persistence OK")
+    smoke()
+
+
+if __name__ == "__main__":
+    os.environ.update(COMPOSE_PROJECT_NAME=PROJECT, AXIS_PROFILE="local")
+    print("Synthetic project", PROJECT, flush=True)
+    require(not compose("ps", "-aq").strip(), "Unexpected existing containers")
+    for kind in ("volume", "network"):
+        found = subprocess.check_output(["docker", kind, "ls", "-q", "--filter",
+                                        f"label=com.docker.compose.project={PROJECT}"])
+        require(not found.strip(), f"Unexpected existing {kind}")
+    try:
+        exercise()
+    finally:
+        # Only the randomly named rehearsal project and its own temporary volumes.
+        compose("down", "--volumes")
+    print("Rehearsal OK", PROJECT)

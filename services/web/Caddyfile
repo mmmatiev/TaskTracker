@@ -1,0 +1,10 @@
+{
+    auto_https off
+    admin off
+}
+:8443 {
+    tls /run/axis/tls.crt /run/axis/tls.key
+    root * /srv
+    encode zstd gzip
+    file_server
+}

@@ -1,0 +1,124 @@
+name: axis
+x-common: &common
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options: {max-size: '10m', max-file: '3'}
+services:
+  edge:
+    <<: *common
+    image: caddy:2.10.2-alpine@sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d
+    mem_limit: 128m
+    ports: ['127.0.0.1:443:443']
+    volumes:
+      - ./edge/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./.local/edge:/run/axis:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks: [edge_public, edge_web, edge_core, edge_mcp]
+  web:
+    <<: *common
+    build: ../services/web
+    mem_limit: 128m
+    environment: {AXIS_PROFILE: '${AXIS_PROFILE:-local}'}
+    volumes: ['./.local/web:/run/axis:ro']
+    networks: [edge_web]
+  core:
+    <<: *common
+    build: ../services/core
+    mem_limit: 512m
+    environment: {AXIS_PROFILE: '${AXIS_PROFILE:-local}'}
+    volumes: ['./.local/core:/run/axis:ro']
+    networks: [edge_core, mcp_core, core_db, core_redis, core_mq]
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+      rabbitmq: {condition: service_healthy}
+  mcp:
+    <<: *common
+    build: ../services/mcp
+    mem_limit: 256m
+    environment: {AXIS_PROFILE: '${AXIS_PROFILE:-local}'}
+    volumes: ['./.local/mcp:/run/axis:ro']
+    networks: [edge_mcp, mcp_core]
+  worker:
+    <<: *common
+    build: ../services/worker
+    mem_limit: 256m
+    environment: {AXIS_PROFILE: '${AXIS_PROFILE:-local}'}
+    volumes: ['./.local/worker:/run/axis:ro']
+    networks: [worker_mq]
+    depends_on:
+      rabbitmq: {condition: service_healthy}
+  postgres:
+    <<: *common
+    image: postgres:17.6-bookworm@sha256:f3bd19c606e442c3d7bdfa8002e03fe260a1023351e0ea4598032022b68dd6e3
+    mem_limit: 768m
+    environment:
+      POSTGRES_DB: axis
+      POSTGRES_USER: axis_admin
+      POSTGRES_PASSWORD_FILE: /run/axis/admin.password
+    entrypoint: ['/bin/bash', '/opt/axis/start.sh']
+    command: ['postgres', '-c', 'ssl=on', '-c', 'ssl_cert_file=/run/axis/tls.crt', '-c', 'ssl_key_file=/tmp/axis-pg/server.key', '-c', 'password_encryption=scram-sha-256', '-c', 'hba_file=/opt/axis/pg_hba.conf']
+    volumes:
+      - ./.local/postgres:/run/axis:ro
+      - ./postgres/start.sh:/opt/axis/start.sh:ro
+      - ./postgres/pg_hba.conf:/opt/axis/pg_hba.conf:ro
+      - ./postgres/init.sh:/docker-entrypoint-initdb.d/10-axis.sh:ro
+      - postgres_data:/var/lib/postgresql/data
+    tmpfs: ['/tmp/axis-pg']
+    healthcheck:
+      test: ['CMD-SHELL', 'test -f /var/lib/postgresql/data/.axis-init-complete && PGPASSWORD="$$(cat /run/axis/postgres.password)" PGSSLMODE=verify-full PGSSLROOTCERT=/run/axis/ca.crt psql -h localhost -U axis_core -d axis -Atc "SELECT 1" >/dev/null']
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    networks: [core_db]
+  redis:
+    <<: *common
+    image: redis:7.4.5-alpine@sha256:bb186d083732f669da90be8b0f975a37812b15e913465bb14d845db72a4e3e08
+    mem_limit: 192m
+    entrypoint: ['/bin/sh', '/opt/axis/start.sh']
+    volumes:
+      - ./.local/redis:/run/axis:ro
+      - ./redis/start.sh:/opt/axis/start.sh:ro
+    tmpfs: ['/tmp/axis-redis', '/data']
+    healthcheck:
+      test: ['CMD-SHELL', 'REDISCLI_AUTH="$$(cat /run/axis/redis.password)" redis-cli --tls --cacert /run/axis/ca.crt -h redis ping | grep -q PONG']
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    networks: [core_redis]
+  rabbitmq:
+    <<: *common
+    image: rabbitmq:4.2.5@sha256:7c62473f2354fe988da9adb87aa9682b87cb00cf07ea10188ab4f19137018a88
+    mem_limit: 768m
+    hostname: rabbitmq
+    entrypoint: ['/bin/sh', '/opt/axis/start.sh']
+    volumes:
+      - ./.local/rabbitmq:/run/axis:ro
+      - ./rabbitmq/start.sh:/opt/axis/start.sh:ro
+      - ./rabbitmq/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro
+      - rabbit_data:/var/lib/rabbitmq
+    tmpfs: ['/tmp/axis-rabbit']
+    healthcheck:
+      test: ['CMD-SHELL', 'rabbitmq-diagnostics -q check_running && rabbitmq-diagnostics -q check_port_listener 5671']
+      interval: 10s
+      timeout: 10s
+      retries: 18
+      start_period: 30s
+    networks: [core_mq, worker_mq]
+volumes:
+  postgres_data:
+  rabbit_data:
+  caddy_data:
+  caddy_config:
+networks:
+  edge_public: {enable_ipv6: false}
+  edge_web: {internal: true, enable_ipv6: false}
+  edge_core: {internal: true, enable_ipv6: false}
+  edge_mcp: {internal: true, enable_ipv6: false}
+  mcp_core: {internal: true, enable_ipv6: false}
+  core_db: {internal: true, enable_ipv6: false}
+  core_redis: {internal: true, enable_ipv6: false}
+  core_mq: {internal: true, enable_ipv6: false}
+  worker_mq: {internal: true, enable_ipv6: false}

@@ -1,0 +1,18 @@
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: npm
+    directory: /services/web
+    schedule:
+      interval: weekly
+  - package-ecosystem: pip
+    directories:
+      - /
+      - /services/core
+      - /services/mcp
+      - /services/worker
+    schedule:
+      interval: weekly

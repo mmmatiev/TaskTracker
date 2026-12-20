@@ -38,7 +38,7 @@ def exercise():
     migrate("downgrade", "base")
     require(db("SELECT to_regclass('public.workspace') IS NULL") == "t", "Downgrade failed")
     migrate("upgrade", "head")
-    print("Alembic 001 → base → 001 OK")
+    print("Alembic 002 → base → 002 OK")
 
     for profile in ("daily", "defense", "local"):
         os.environ["AXIS_PROFILE"] = profile

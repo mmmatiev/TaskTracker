@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, HTTPException, Request, Response
 
-from axis_core import db, sessions
+from axis_core import db, sessions, tokens
 from axis_core.policy import SCOPES
 
 router = APIRouter()
@@ -460,6 +460,55 @@ def access_agent(agent_id: str, request: Request, body: dict):
             )
             db.audit(conn, actor, "agent.access", row["id"])
             return serialize(conn, get_agent(conn, wid, agent_id))
+
+        return db.command(conn, actor, request, body, execute)
+
+
+@router.api_route("/agents/{agent_id}/token", methods=["POST", "DELETE"])
+def agent_token(agent_id: str, request: Request, body: dict):
+    if not isinstance(body, dict) or set(body) != {"expected_version"}:
+        fail(422, "VALIDATION_ERROR")
+    with db.connection() as conn:
+        user = owner(conn, request, True)
+        wid, actor = user["workspace_id"], user["user_id"]
+
+        def execute():
+            row = get_agent(conn, wid, agent_id, True)
+            check_version(row, body["expected_version"])
+            if row["state"] == "revoked":
+                fail(403, "ACCOUNT_SUSPENDED")
+            old = conn.execute(
+                "UPDATE agent_token SET revoked_at=now(),secret_verifier=NULL WHERE user_id=%s AND revoked_at IS NULL RETURNING id,revoked_at",
+                (row["id"],),
+            ).fetchone()
+            conn.execute(
+                "UPDATE app_user SET version=version+1,updated_at=now() WHERE id=%s", (row["id"],)
+            )
+            conn.execute(
+                "UPDATE workspace SET access_revision=access_revision+1 WHERE id=%s", (wid,)
+            )
+            db.audit(conn, actor, "agent.token." + request.method.lower(), row["id"])
+            if request.method == "DELETE":
+                if not old:
+                    fail(404, "NOT_FOUND")
+                return {
+                    "agent_id": str(row["id"]),
+                    "token_id": str(old["id"]),
+                    "revoked_at": old["revoked_at"].isoformat(),
+                    "agent_version": row["version"] + 1,
+                }
+            secret, token_id = tokens.issue_secret(), uuid.uuid4()
+            created = conn.execute(
+                "INSERT INTO agent_token(id,workspace_id,user_id,agent_role,secret_verifier) VALUES(%s,%s,%s,%s,%s) RETURNING created_at",
+                (token_id, wid, row["id"], row["role"], tokens.verifier(secret)),
+            ).fetchone()
+            return {
+                "agent_id": str(row["id"]),
+                "token_id": str(token_id),
+                "secret": secret,
+                "created_at": created["created_at"].isoformat(),
+                "agent_version": row["version"] + 1,
+            }
 
         return db.command(conn, actor, request, body, execute)
 

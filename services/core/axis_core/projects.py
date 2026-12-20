@@ -1024,3 +1024,75 @@ def delete_section(project_id: str, section_id: str, request: Request, body: dic
             }
 
         return db.command(conn, actor, request, body, execute)
+
+
+@router.get("/projects/{project_id}/context")
+def get_context(project_id: str, request: Request, version: int | None = None):
+    with db.connection() as conn:
+        user = owner(conn, request)
+        return read_context(conn, user["user_id"], project_id, version)
+
+
+@router.get("/projects/{project_id}/context/revisions")
+def get_revisions(project_id: str, request: Request, limit: int = 20, cursor: str | None = None):
+    with db.connection() as conn:
+        user = owner(conn, request)
+        return list_revisions(
+            conn,
+            user["user_id"],
+            project_id,
+            limit,
+            cursor,
+            request.cookies["__Host-axis_session"],
+        )
+
+
+@router.put("/projects/{project_id}/context")
+def put_context(project_id: str, request: Request, body: dict):
+    if (
+        not isinstance(body, dict)
+        or set(body) - {"expected_version", "content_md", "sources"}
+        or "expected_version" not in body
+        or "content_md" not in body
+        or not text_ok(body.get("content_md"))
+    ):
+        fail(422, "VALIDATION_ERROR")
+    if not version_ok(body["expected_version"]):
+        fail(422, "VALIDATION_ERROR")
+    with db.connection() as conn:
+        user = owner(conn, request, True)
+        actor, wid = user["user_id"], user["workspace_id"]
+        sources = parse_sources(body.get("sources"), actor)
+
+        def execute():
+            project = require_project_row(conn, prepare_actor(conn, actor, False), project_id, True)
+            require_mutable(project)
+            check_version(project, body["expected_version"])
+            revision = project["current_context_revision"] + 1
+            if not version_ok(revision):
+                fail(422, "VALIDATION_ERROR")
+            conn.execute(
+                """INSERT INTO project_context_revision(workspace_id,project_id,revision,author_id,markdown,sources)
+                   VALUES(%s,%s,%s,%s,%s,%s)""",
+                (wid, project["id"], revision, actor, body["content_md"], Jsonb(sources)),
+            )
+            conn.execute(
+                """UPDATE project SET current_context_revision=%s, version=version+1, updated_at=now()
+                   WHERE id=%s""",
+                (revision, project["id"]),
+            )
+            row = conn.execute(
+                """SELECT * FROM project_context_revision
+                   WHERE workspace_id=%s AND project_id=%s AND revision=%s""",
+                (wid, project["id"], revision),
+            ).fetchone()
+            updated = conn.execute(
+                "SELECT version FROM project WHERE id=%s", (project["id"],)
+            ).fetchone()
+            record(conn, actor, "project.context", project["id"], "project", updated["version"])
+            db.record_change(conn, "project_context", project["id"], revision)
+            data = context_dto(row)
+            data["project_version"] = updated["version"]
+            return data
+
+        return db.command(conn, actor, request, body, execute)

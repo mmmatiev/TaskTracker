@@ -1,6 +1,7 @@
 """Full rehearsal on a fresh isolated Compose project. Never target the daily stack."""
 
 import os
+import access
 import secrets
 import subprocess
 from smoke import compose, execute, readiness, require, routes, smoke
@@ -39,6 +40,9 @@ def exercise():
     require(db("SELECT to_regclass('public.workspace') IS NULL") == "t", "Downgrade failed")
     migrate("upgrade", "head")
     print("Alembic 002 → base → 002 OK")
+    compose("up", "-d", "--wait", "--no-deps", "core")
+    readiness()
+    access.exercise(db)
 
     for profile in ("daily", "defense", "local"):
         os.environ["AXIS_PROFILE"] = profile

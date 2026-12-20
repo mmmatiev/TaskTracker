@@ -41,44 +41,58 @@ async function api<T>(
   if (csrf) headers["X-CSRF-Token"] = csrf;
   if (!["GET", "DELETE"].includes(method) || path.includes("/token"))
     headers["Idempotency-Key"] = crypto.randomUUID();
-  const send = () =>
-    fetch("/api/v1" + path, {
+  const agentWrite = path.startsWith("/agents") && method !== "GET";
+  const payload = body === undefined ? undefined : JSON.stringify(body);
+  // Persist only a digest and a retry key for this tab, never the command or its response.
+  let retrySlot = "";
+  if (agentWrite) {
+    const digest = await crypto.subtle.digest(
+      "SHA-256",
+      new TextEncoder().encode(JSON.stringify([csrf, method, path, payload])),
+    );
+    retrySlot =
+      "axis.retry." + btoa(String.fromCharCode(...new Uint8Array(digest)));
+    headers["Idempotency-Key"] =
+      sessionStorage.getItem(retrySlot) ?? crypto.randomUUID();
+    sessionStorage.setItem(retrySlot, headers["Idempotency-Key"]);
+  }
+  async function send() {
+    const response = await fetch("/api/v1" + path, {
       method,
       headers,
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body: payload,
       credentials: "same-origin",
       cache: "no-store",
     });
-  let response: Response;
-  try {
-    try {
-      response = await send();
-    } catch (error) {
-      if (!path.startsWith("/agents") || method === "GET") throw error;
-      response = await send();
-    }
-  } catch (error) {
-    if (!path.startsWith("/agents") || method === "GET") throw error;
-    const pending: ApiError = new Error(
-      "Ответ потерян. Повторите исходную операцию с тем же ключом.",
-    );
-    pending.retry = async () => {
-      const retried = await send();
-      if (!retried.ok) {
-        const payload = await retried.json().catch(() => ({}));
-        const failed: ApiError = new Error(
-          "Операция пока не подтверждена. Обновите данные и проверьте результат.",
-        );
-        failed.status = retried.status;
-        failed.code = payload.error?.code || payload.detail;
-        throw failed;
-      }
-      return retried.json();
-    };
-    throw pending;
+    if (agentWrite && response.status >= 500)
+      throw new Error("Сервис временно недоступен.");
+    const data = await response.json();
+    if (agentWrite && data.error?.code === "OPERATION_IN_PROGRESS")
+      throw new Error("Операция ещё выполняется.");
+    if (agentWrite) sessionStorage.removeItem(retrySlot);
+    return { response, data };
   }
+  let outcome;
+  try {
+    outcome = await send();
+  } catch (error) {
+    if (!agentWrite) throw error;
+    try {
+      outcome = await send();
+    } catch {
+      const pending: ApiError = new Error(
+        "Ответ потерян. Повторите исходную операцию с тем же ключом.",
+      );
+      pending.retry = async () => {
+        const { response, data } = await send();
+        if (!response.ok) throw new Error("Проверьте состояние операции.");
+        return data;
+      };
+      throw pending;
+    }
+  }
+  const { response, data } = outcome;
   if (!response.ok) {
-    const data = await response.json().catch(() => ({}));
     const code =
       typeof data.detail === "string" ? data.detail : data.error?.code;
     const messages: Record<string, string> = {
@@ -110,7 +124,7 @@ async function api<T>(
     error.code = code;
     throw error;
   }
-  return response.json();
+  return data;
 }
 
 function App() {

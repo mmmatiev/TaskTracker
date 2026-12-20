@@ -33,7 +33,7 @@ services:
     <<: *common
     build: ../services/core
     mem_limit: 512m
-    environment: {AXIS_PROFILE: '${AXIS_PROFILE:-local}'}
+    environment: {AXIS_PROFILE: '${AXIS_PROFILE:-local}', AXIS_ORIGIN: '${AXIS_ORIGIN:-https://localhost}'}
     volumes: ['./.local/core:/run/axis:ro']
     networks: [edge_core, mcp_core, core_db, core_redis, core_mq]
     depends_on:

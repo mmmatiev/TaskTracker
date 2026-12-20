@@ -2,6 +2,7 @@
 
 import os
 import access
+import projects
 import secrets
 import subprocess
 from smoke import compose, execute, readiness, require, routes, smoke
@@ -39,10 +40,11 @@ def exercise():
     migrate("downgrade", "base")
     require(db("SELECT to_regclass('public.workspace') IS NULL") == "t", "Downgrade failed")
     migrate("upgrade", "head")
-    print("Alembic 002 → base → 002 OK")
+    print("Alembic 003 → base → 003 OK")
     compose("up", "-d", "--wait", "--no-deps", "core")
     readiness()
-    access.exercise(db)
+    cookie, csrf, session = access.exercise(db)
+    projects.exercise(db, cookie, csrf, session)
 
     for profile in ("daily", "defense", "local"):
         os.environ["AXIS_PROFILE"] = profile

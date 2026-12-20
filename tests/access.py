@@ -66,6 +66,7 @@ def exercise(db):
     require(os.environ.get("COMPOSE_PROJECT_NAME", "").startswith("axis-test-"), "rehearsal only")
     cookie, csrf, session = access_sessions.exercise(call, db, compose)
     agents(cookie, csrf, session, db)
+    return cookie, csrf, session
 
 
 def agents(cookie, csrf, session, db):

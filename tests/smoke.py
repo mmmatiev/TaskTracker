@@ -1,6 +1,7 @@
 """Read-only checks by default. Run against the local Compose stack only."""
 import http.client
 import json
+import errno
 import os
 from pathlib import Path
 import ssl
@@ -41,8 +42,27 @@ def request(path, status, *, data=None, headers=None):
         conn.close()
 
 
+def home_page():
+    # A healthy in-container listener can precede the host port forward on Docker Desktop.
+    deadline = time.monotonic() + 15
+    retries = {errno.ECONNRESET, errno.ECONNREFUSED, errno.EPIPE, errno.ETIMEDOUT}
+    while True:
+        try:
+            return request("/", 200).decode()
+        except OSError as error:
+            if isinstance(error, ssl.SSLCertVerificationError):
+                raise
+            if (error.errno not in retries and
+                    not isinstance(error, (ssl.SSLEOFError, TimeoutError, http.client.RemoteDisconnected))):
+                raise
+            if time.monotonic() >= deadline:
+                raise
+            print(f"Waiting for localhost:443 ({type(error).__name__})")
+            time.sleep(0.5)
+
+
 def routes(profile):
-    home = request("/", 200).decode()
+    home = home_page()
     require("Axis Vector" in home and "/assets/" in home, "Web bundle missing")
     result = request("/api/v1/demo/hello", 404 if profile == "daily" else 200)
     if profile != "daily":
@@ -112,8 +132,7 @@ def inspect_stack():
         bindings = c["HostConfig"]["PortBindings"] or {}
         allowed = {"443/tcp": [{"HostIp": "127.0.0.1", "HostPort": "443"}]} if name == "edge" else {}
         require(bindings == allowed, f"Unexpected published ports for {name}: {bindings}")
-        if name != "edge":
-            require(c["State"]["Health"]["Status"] == "healthy", f"{name} unhealthy")
+        require(c["State"]["Health"]["Status"] == "healthy", f"{name} unhealthy")
         for network in c["NetworkSettings"]["Networks"]:
             nets.setdefault(network, []).append(name)
     expected = ["core edge", "edge mcp", "edge web", "edge", "core mcp",

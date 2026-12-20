@@ -15,6 +15,12 @@ services:
       - ./.local/edge:/run/axis:ro
       - caddy_data:/data
       - caddy_config:/config
+    healthcheck:
+      test: ['CMD-SHELL', 'SSL_CERT_FILE=/run/axis/ca.crt wget --quiet --spider https://localhost/']
+      interval: 5s
+      timeout: 4s
+      retries: 12
+      start_period: 10s
     networks: [edge_public, edge_web, edge_core, edge_mcp]
   web:
     <<: *common

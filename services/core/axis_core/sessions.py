@@ -9,8 +9,8 @@ import uuid
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
-from axis_core.db import connection
-from axis_core.owner import password_matches
+from axis_core.db import audit, command, connection
+from axis_core.owner import password_hash, password_matches
 
 router = APIRouter()
 COOKIE = "__Host-axis_session"
@@ -172,3 +172,34 @@ def logout(request: Request, response: Response):
                 )
     clear_cookie(response)
     return {"signed_out": True}
+
+
+@router.post("/session/password")
+def change_password(body: PasswordChange, request: Request, response: Response):
+    check_origin(request)
+    if "\x00" in body.current_password or "\x00" in body.new_password:
+        raise HTTPException(422, "INVALID_PASSWORD")
+    with connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT user_id,password_verifier FROM owner_credential FOR UPDATE")
+            row = cur.fetchone()
+        user = require_owner(request, conn)
+
+        def change():
+            with conn.cursor() as cur:
+                if not row or not password_matches(body.current_password, row["password_verifier"]):
+                    raise HTTPException(401, "UNAUTHENTICATED")
+                cur.execute(
+                    "UPDATE owner_credential SET password_verifier=%s,changed_at=now() WHERE user_id=%s",
+                    (password_hash(body.new_password), user["user_id"]),
+                )
+                cur.execute(
+                    "UPDATE user_session SET revoked_at=now() WHERE user_id=%s AND revoked_at IS NULL",
+                    (user["user_id"],),
+                )
+                audit(conn, user["user_id"], "owner_password_changed")
+                return {"signed_out": True}
+
+        result = command(conn, user["user_id"], request, body.model_dump(), change)
+    clear_cookie(response)
+    return result

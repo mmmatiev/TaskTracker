@@ -7,11 +7,22 @@ from axis_core.app import internal_app, public_app
 
 
 async def main():
-    common = dict(host='0.0.0.0', ssl_certfile='/run/axis/tls.crt',
-                  ssl_keyfile='/run/axis/tls.key', access_log=False)
+    common = dict(
+        host="0.0.0.0",
+        ssl_certfile="/run/axis/tls.crt",
+        ssl_keyfile="/run/axis/tls.key",
+        access_log=False,
+    )
     public = uvicorn.Server(uvicorn.Config(public_app, port=8445, **common))
-    internal = uvicorn.Server(uvicorn.Config(internal_app, port=8446,
-        ssl_ca_certs='/run/axis/client-ca.crt', ssl_cert_reqs=ssl.CERT_REQUIRED, **common))
+    internal = uvicorn.Server(
+        uvicorn.Config(
+            internal_app,
+            port=8446,
+            ssl_ca_certs="/run/axis/client-ca.crt",
+            ssl_cert_reqs=ssl.CERT_REQUIRED,
+            **common,
+        )
+    )
     # A failure or shutdown of either listener terminates the whole process.
     tasks = [asyncio.create_task(server.serve()) for server in (public, internal)]
     try:
@@ -23,5 +34,5 @@ async def main():
         await asyncio.gather(*tasks, return_exceptions=True)
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     asyncio.run(main())

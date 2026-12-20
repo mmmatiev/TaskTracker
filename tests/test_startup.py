@@ -1,4 +1,5 @@
 """Regression cases for the host port becoming available after Compose reports healthy."""
+
 import errno
 import ssl
 import unittest
@@ -9,8 +10,14 @@ import smoke
 
 class StartupTests(unittest.TestCase):
     def test_reset_after_recreate(self):
-        with patch.object(smoke, "request", side_effect=[ConnectionResetError(errno.ECONNRESET, "reset"), b"web"]) as get, \
-                patch.object(smoke.time, "sleep"):
+        with (
+            patch.object(
+                smoke,
+                "request",
+                side_effect=[ConnectionResetError(errno.ECONNRESET, "reset"), b"web"],
+            ) as get,
+            patch.object(smoke.time, "sleep"),
+        ):
             self.assertEqual(smoke.home_page(), "web")
             self.assertEqual(get.call_count, 2)
 
@@ -22,7 +29,9 @@ class StartupTests(unittest.TestCase):
                 get.assert_called_once()
 
     def test_timeout_is_final(self):
-        with patch.object(smoke.time, "monotonic", side_effect=[0, 16]), \
-                patch.object(smoke, "request", side_effect=TimeoutError()):
+        with (
+            patch.object(smoke.time, "monotonic", side_effect=[0, 16]),
+            patch.object(smoke, "request", side_effect=TimeoutError()),
+        ):
             with self.assertRaises(TimeoutError):
                 smoke.home_page()

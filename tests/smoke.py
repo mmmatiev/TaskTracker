@@ -1,4 +1,5 @@
 """Read-only checks by default. Run against the local Compose stack only."""
+
 import http.client
 import json
 import errno
@@ -15,8 +16,9 @@ os.chdir(DEPLOY)
 
 def compose(*args, capture=True, stdin=None):
     command = ["docker", "compose", *args]
-    return subprocess.run(command, input=stdin, text=True, check=True,
-                          stdout=subprocess.PIPE if capture else None).stdout
+    return subprocess.run(
+        command, input=stdin, text=True, check=True, stdout=subprocess.PIPE if capture else None
+    ).stdout
 
 
 def execute(service, *args, **kwargs):
@@ -29,8 +31,9 @@ def require(ok, message):
 
 
 def request(path, status, *, data=None, headers=None):
-    conn = http.client.HTTPSConnection("localhost", timeout=10,
-                                       context=ssl.create_default_context(cafile=".local/ca.crt"))
+    conn = http.client.HTTPSConnection(
+        "localhost", timeout=10, context=ssl.create_default_context(cafile=".local/ca.crt")
+    )
     try:
         conn.request("GET" if data is None else "POST", path, data, headers or {})
         response = conn.getresponse()
@@ -52,8 +55,9 @@ def home_page():
         except OSError as error:
             if isinstance(error, ssl.SSLCertVerificationError):
                 raise
-            if (error.errno not in retries and
-                    not isinstance(error, (ssl.SSLEOFError, TimeoutError, http.client.RemoteDisconnected))):
+            if error.errno not in retries and not isinstance(
+                error, (ssl.SSLEOFError, TimeoutError, http.client.RemoteDisconnected)
+            ):
                 raise
             if time.monotonic() >= deadline:
                 raise
@@ -70,14 +74,21 @@ def routes(profile):
     payload = '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}'
     headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
     request("/mcp", 401, data=payload, headers=headers)
-    request("/mcp", 503, data=payload, headers={**headers, "Authorization": "Bearer synthetic-test"})
+    request(
+        "/mcp", 503, data=payload, headers={**headers, "Authorization": "Bearer synthetic-test"}
+    )
     for path in ["/internal/v1/auth/agent-context", "/ready", "/live"]:
         request(path, 404)
 
 
 def check_mtls():
     # The internal app has no operations at this stage. HTTP 404 proves TLS succeeded.
-    print(execute("mcp", "python", "-", stdin="""
+    print(
+        execute(
+            "mcp",
+            "python",
+            "-",
+            stdin="""
 import http.client, ssl
 for identity in ['client', None, 'tls']:
     context = ssl.create_default_context(cafile='/run/axis/ca.crt')
@@ -97,7 +108,9 @@ for identity in ['client', None, 'tls']:
         print('8446 accepted MCP client certificate')
     finally:
         conn.close()
-""").strip())
+""",
+        ).strip()
+    )
 
 
 def readiness(failed=None):
@@ -105,16 +118,24 @@ def readiness(failed=None):
     state = "not_ready" if failed == "postgres" else ("degraded" if failed else "ready")
     expected = {name: name != failed for name in ("postgres", "redis", "rabbitmq")}
     for _ in range(25):
-        out = execute("core", "python", "-c", """
+        out = execute(
+            "core",
+            "python",
+            "-c",
+            """
 import ssl, http.client
 conn = http.client.HTTPSConnection('localhost', 8445, timeout=8,
     context=ssl.create_default_context(cafile='/run/axis/ca.crt'))
 conn.request('GET', '/ready')
 r = conn.getresponse()
 print(r.status, r.read().decode())
-""").strip()
+""",
+        ).strip()
         http_code, raw = out.split(" ", 1)
-        if int(http_code) == code and json.loads(raw) == {"status": state, "dependencies": expected}:
+        if int(http_code) == code and json.loads(raw) == {
+            "status": state,
+            "dependencies": expected,
+        }:
             print(out)
             return
         time.sleep(1)
@@ -125,20 +146,35 @@ def inspect_stack():
     ids = compose("ps", "-q").split()
     containers = json.loads(subprocess.check_output(["docker", "inspect", *ids]))
     services = {c["Config"]["Labels"]["com.docker.compose.service"]: c for c in containers}
-    require(set(services) == {"core", "worker", "mcp", "web", "edge", "postgres", "redis", "rabbitmq"},
-            "Expected eight running services")
+    require(
+        set(services) == {"core", "worker", "mcp", "web", "edge", "postgres", "redis", "rabbitmq"},
+        "Expected eight running services",
+    )
     nets = {}
     for name, c in services.items():
         bindings = c["HostConfig"]["PortBindings"] or {}
-        allowed = {"443/tcp": [{"HostIp": "127.0.0.1", "HostPort": "443"}]} if name == "edge" else {}
+        allowed = (
+            {"443/tcp": [{"HostIp": "127.0.0.1", "HostPort": "443"}]} if name == "edge" else {}
+        )
         require(bindings == allowed, f"Unexpected published ports for {name}: {bindings}")
         require(c["State"]["Health"]["Status"] == "healthy", f"{name} unhealthy")
         for network in c["NetworkSettings"]["Networks"]:
             nets.setdefault(network, []).append(name)
-    expected = ["core edge", "edge mcp", "edge web", "edge", "core mcp",
-                "core postgres", "core redis", "core rabbitmq", "rabbitmq worker"]
-    require(sorted(" ".join(sorted(pair)) for pair in nets.values()) == sorted(expected),
-            f"Network membership mismatch: {nets}")
+    expected = [
+        "core edge",
+        "edge mcp",
+        "edge web",
+        "edge",
+        "core mcp",
+        "core postgres",
+        "core redis",
+        "core rabbitmq",
+        "rabbitmq worker",
+    ]
+    require(
+        sorted(" ".join(sorted(pair)) for pair in nets.values()) == sorted(expected),
+        f"Network membership mismatch: {nets}",
+    )
     print("8 services, 9 networks, only 127.0.0.1:443 published")
     return execute("core", "printenv", "AXIS_PROFILE").strip()
 

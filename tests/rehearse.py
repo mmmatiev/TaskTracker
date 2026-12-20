@@ -1,4 +1,5 @@
 """Full rehearsal on a fresh isolated Compose project. Never target the daily stack."""
+
 import os
 import secrets
 import subprocess
@@ -8,8 +9,19 @@ PROJECT = "axis-test-" + secrets.token_hex(5)
 
 
 def db(sql):
-    return execute("postgres", "psql", "-XAt", "-U", "axis_admin", "-d", "axis",
-                   "-v", "ON_ERROR_STOP=1", "-c", sql).strip()
+    return execute(
+        "postgres",
+        "psql",
+        "-XAt",
+        "-U",
+        "axis_admin",
+        "-d",
+        "axis",
+        "-v",
+        "ON_ERROR_STOP=1",
+        "-c",
+        sql,
+    ).strip()
 
 
 def migrate(*args):
@@ -18,7 +30,9 @@ def migrate(*args):
 
 def exercise():
     subprocess.run(["./start.sh"], check=True)
-    subprocess.run(["../tests/schema.sh", "../services/core/migrations/001_initial.sql"], check=True)
+    subprocess.run(
+        ["../tests/schema.sh", "../services/core/migrations/001_initial.sql"], check=True
+    )
     # This project has just been created for this test with a random name and new volumes.
     compose("stop", "core")
     migrate("downgrade", "base")
@@ -41,7 +55,11 @@ def exercise():
             compose("start", name)
         readiness()
     # Check the consumer has really reconnected, independently of Core's health.
-    execute("worker", "python", "-c", """
+    execute(
+        "worker",
+        "python",
+        "-c",
+        """
 import socket, time
 for _ in range(45):
     with socket.create_connection(('127.0.0.1',8765), 3) as sock:
@@ -50,7 +68,8 @@ for _ in range(45):
     time.sleep(1)
 else:
     raise RuntimeError('Worker did not reconnect')
-""")
+""",
+    )
     print("Worker reconnected")
     marker = secrets.token_hex(16)
     db(f"CREATE TABLE stage2_marker (value text); INSERT INTO stage2_marker VALUES ('{marker}')")
@@ -67,8 +86,9 @@ if __name__ == "__main__":
     print("Synthetic project", PROJECT, flush=True)
     require(not compose("ps", "-aq").strip(), "Unexpected existing containers")
     for kind in ("volume", "network"):
-        found = subprocess.check_output(["docker", kind, "ls", "-q", "--filter",
-                                        f"label=com.docker.compose.project={PROJECT}"])
+        found = subprocess.check_output(
+            ["docker", kind, "ls", "-q", "--filter", f"label=com.docker.compose.project={PROJECT}"]
+        )
         require(not found.strip(), f"Unexpected existing {kind}")
     try:
         exercise()

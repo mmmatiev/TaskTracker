@@ -1,4 +1,5 @@
 """Stateless MCP transport; authorization is delegated to Core over mTLS."""
+
 import ssl
 
 import httpx

@@ -1,4 +1,5 @@
 """Render (do not apply) a scoped iptables-restore file for the Linux test host."""
+
 import argparse
 from ipaddress import IPv4Interface
 import json
@@ -6,15 +7,21 @@ from pathlib import Path
 import subprocess
 
 FLOWS = [
-    ("edge", "web", 8443), ("edge", "mcp", 8444), ("edge", "core", 8445),
-    ("mcp", "core", 8446), ("core", "postgres", 5432), ("core", "redis", 6379),
-    ("core", "rabbitmq", 5671), ("worker", "rabbitmq", 5671),
+    ("edge", "web", 8443),
+    ("edge", "mcp", 8444),
+    ("edge", "core", 8445),
+    ("mcp", "core", 8446),
+    ("core", "postgres", 5432),
+    ("core", "redis", 6379),
+    ("core", "rabbitmq", 5671),
+    ("worker", "rabbitmq", 5671),
 ]
 
 
 def inspect_networks():
-    ids = subprocess.check_output(["docker", "compose", "ps", "-q"],
-                                  cwd=Path(__file__).parent, text=True).split()
+    ids = subprocess.check_output(
+        ["docker", "compose", "ps", "-q"], cwd=Path(__file__).parent, text=True
+    ).split()
     if len(ids) != 8:
         raise SystemExit("Start the eight services first.")
     networks = {}
@@ -38,7 +45,9 @@ def rules(networks, remove=False):
             print(f"-X {chain}")
     else:
         pairs = {frozenset(members): members for members in networks.values()}
-        if len(networks) != 9 or set(pairs) != {frozenset([a, b]) for a, b, _ in FLOWS} | {frozenset(["edge"])}:
+        if len(networks) != 9 or set(pairs) != {frozenset([a, b]) for a, b, _ in FLOWS} | {
+            frozenset(["edge"])
+        }:
             raise SystemExit("Unexpected topology")
         for parent, chain in chains.items():
             print(f"-N {chain}")
@@ -46,7 +55,9 @@ def rules(networks, remove=False):
             print(f"-A {chain} -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN")
         for source, target, port in FLOWS:
             members = pairs[frozenset([source, target])]
-            print(f"-A AV2-FWD -s {members[source].ip} -d {members[target].ip} -p tcp --dport {port} -j RETURN")
+            print(
+                f"-A AV2-FWD -s {members[source].ip} -d {members[target].ip} -p tcp --dport {port} -j RETURN"
+            )
         # F01 is loopback-only. Permit local DNAT and the Docker userland proxy.
         edge = pairs[frozenset(["edge"])]["edge"].ip
         print(f"-A AV2-OUT -d {edge} -p tcp --dport 443 -j RETURN")

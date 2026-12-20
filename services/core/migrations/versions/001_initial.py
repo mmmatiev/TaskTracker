@@ -1,14 +1,15 @@
 """Initial workspace and access schema. Project/task FKs added in 002."""
+
 from alembic import op
 
-revision = '001'
+revision = "001"
 down_revision = None
 branch_labels = None
 depends_on = None
 
 
 def upgrade():
-    op.execute('''
+    op.execute("""
 CREATE TABLE workspace (
  id uuid PRIMARY KEY, singleton boolean NOT NULL DEFAULT true UNIQUE CHECK (singleton),
  owner_id uuid NOT NULL, owner_role text NOT NULL DEFAULT 'owner' CHECK (owner_role = 'owner'),
@@ -81,10 +82,10 @@ CREATE TABLE work_hours (
  starts_local time NOT NULL, ends_local time NOT NULL, PRIMARY KEY(settings_user_id,weekday,starts_local),
  FOREIGN KEY(workspace_id,settings_user_id) REFERENCES user_settings(workspace_id,user_id), CHECK(starts_local < ends_local)
 )
-''')
+""")
 
 
 def downgrade():
-    op.execute('''DROP TABLE work_hours, user_settings, access_grant, mcp_auth_context, agent_token, user_session, owner_credential;
+    op.execute("""DROP TABLE work_hours, user_settings, access_grant, mcp_auth_context, agent_token, user_session, owner_credential;
 ALTER TABLE workspace DROP CONSTRAINT workspace_owner_fk;
-DROP TABLE app_user, workspace;''')
+DROP TABLE app_user, workspace;""")

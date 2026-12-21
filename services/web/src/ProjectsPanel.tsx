@@ -1,6 +1,7 @@
+import type { ReactNode } from "react";
 import { MarkdownView } from "./markdown";
 import { formatDue } from "./time";
-import type { Project, Section } from "./types";
+import type { Project, Section, TaskSummary } from "./types";
 
 function statusLabel(status: Project["status"]) {
   if (status === "completed") return "Завершён";
@@ -11,9 +12,11 @@ function statusLabel(status: Project["status"]) {
 export function ProjectsPanel({
   project,
   sections,
+  tasks,
   zone,
   busy,
   archivedView,
+  children,
   onEdit,
   onContext,
   onSections,
@@ -25,9 +28,11 @@ export function ProjectsPanel({
 }: {
   project: Project | null;
   sections: Section[];
+  tasks: TaskSummary[];
   zone: string;
   busy: boolean;
   archivedView: boolean;
+  children?: ReactNode;
   onEdit: () => void;
   onContext: () => void;
   onSections: () => void;
@@ -65,6 +70,12 @@ export function ProjectsPanel({
       </section>
     );
   const writable = project.status !== "archived";
+  const counts = project.task_counts ?? { total: 0, done: 0, open: 0 };
+  const unsectioned = tasks.filter(
+    (task) =>
+      !task.section_id ||
+      !sections.some((section) => section.id === task.section_id),
+  );
   return (
     <section>
       <div className="heading">
@@ -75,8 +86,9 @@ export function ProjectsPanel({
             {statusLabel(project.status)}
             {project.due ? " · до " + formatDue(project.due, zone) : ""}
             {" · готово "}
-            {project.task_counts?.done ?? 0} из{" "}
-            {project.task_counts?.total ?? 0}
+            {counts.done} из {counts.total}
+            {" · открыто "}
+            {counts.open}
           </p>
         </div>
         <div className="actions">
@@ -107,36 +119,36 @@ export function ProjectsPanel({
       )}
       <div className="card project-block">
         <div className="heading">
-          <h2>Задачи</h2>
+          <h2>Разделы</h2>
           {writable && (
             <button className="secondary" disabled={busy} onClick={onSections}>
               Управление разделами
             </button>
           )}
         </div>
-        {sections.length === 0 ? (
-          <div className="empty compact">
-            <span>☰</span>
-            <h2>Задач пока нет</h2>
-            <p>
-              Список задач появится на следующем этапе. Разделы уже можно вести.
-            </p>
+        <div className="pr-section-block">
+          <div className="pr-section">
+            Без раздела · {unsectioned.length}
+            {unsectioned.length
+              ? " · готово " +
+                unsectioned.filter((task) => task.status === "done").length
+              : ""}
           </div>
-        ) : (
-          <>
-            <div className="pr-section-block">
-              <div className="pr-section">Без раздела · 0</div>
-              <p className="muted">Задач пока нет.</p>
-            </div>
-            {sections.map((section) => (
-              <div key={section.id} className="pr-section-block">
-                <div className="pr-section">{section.name} · 0</div>
-                <p className="muted">В этом разделе пока нет задач.</p>
+        </div>
+        {sections.map((section) => {
+          const items = tasks.filter((task) => task.section_id === section.id);
+          const done = items.filter((task) => task.status === "done").length;
+          return (
+            <div key={section.id} className="pr-section-block">
+              <div className="pr-section">
+                {section.name} · {items.length}
+                {items.length ? " · готово " + done : ""}
               </div>
-            ))}
-          </>
-        )}
+            </div>
+          );
+        })}
       </div>
+      {children}
       <div className="actions project-block">
         {project.status === "archived" ? (
           <button disabled={busy} onClick={onRestore}>

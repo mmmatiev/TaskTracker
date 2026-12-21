@@ -1,4 +1,4 @@
-import type { ContextDraft, ProjectDraft } from "./types";
+import type { ContextDraft, ProjectDraft, TaskDraft } from "./types";
 
 function readJson<T>(key: string): T | null {
   try {
@@ -39,4 +39,20 @@ export function saveContextDraft(id: string, draft: ContextDraft) {
 
 export function clearContextDraft(id: string) {
   sessionStorage.removeItem(contextDraftKey(id));
+}
+
+export function taskDraftKey(id: string) {
+  return "axis.draft.task." + id;
+}
+
+export function loadTaskDraft(id: string) {
+  return readJson<TaskDraft>(taskDraftKey(id));
+}
+
+export function saveTaskDraft(id: string, draft: TaskDraft) {
+  sessionStorage.setItem(taskDraftKey(id), JSON.stringify(draft));
+}
+
+export function clearTaskDraft(id: string) {
+  sessionStorage.removeItem(taskDraftKey(id));
 }

@@ -1,10 +1,12 @@
 import type { FormEvent } from "react";
 import {
   PROJECT_PERMISSIONS,
+  TASK_PERMISSIONS,
   type Agent,
   type Grant,
   type Project,
   type Settings,
+  type TaskSummary,
 } from "./types";
 
 export function AgentsPanel({
@@ -12,8 +14,10 @@ export function AgentsPanel({
   agent,
   settings,
   projects,
+  tasks,
   selected,
   selectedProject,
+  selectedTask,
   secret,
   secretFor,
   newName,
@@ -26,6 +30,7 @@ export function AgentsPanel({
   onCreate,
   onSelect,
   onSelectProject,
+  onSelectTask,
   onToggleAll,
   onRole,
   onGrant,
@@ -38,8 +43,10 @@ export function AgentsPanel({
   agent: Agent | undefined;
   settings: Settings | null;
   projects: Project[];
+  tasks: TaskSummary[];
   selected: string | null;
   selectedProject: string;
+  selectedTask: string;
   secret: string;
   secretFor: { agent: string; token: string } | null;
   newName: string;
@@ -52,6 +59,7 @@ export function AgentsPanel({
   onCreate: (event: FormEvent) => void;
   onSelect: (id: string) => void;
   onSelectProject: (id: string) => void;
+  onSelectTask: (id: string) => void;
   onToggleAll: () => void;
   onRole: (role: string) => void;
   onGrant: (
@@ -257,6 +265,55 @@ export function AgentsPanel({
                             permission,
                             "project",
                             selectedProject,
+                            event.target.value,
+                          )
+                        }
+                      >
+                        <option value="none">Не задано</option>
+                        <option value="allow">Разрешить</option>
+                        <option value="deny">Запретить</option>
+                      </select>
+                    </label>
+                  ))}
+                </>
+              )}
+              <h3>Разрешения задачи</h3>
+              <p className="muted">
+                Точечное разрешение или запрет на карточку перекрывает общее
+                правило проекта. Для личной задачи можно открыть только условия.
+              </p>
+              {tasks.length === 0 ? (
+                <p className="muted">Сначала создайте задачу.</p>
+              ) : (
+                <>
+                  <label>
+                    Задача
+                    <select
+                      value={selectedTask}
+                      onChange={(event) => onSelectTask(event.target.value)}
+                    >
+                      <option value="">Выберите задачу</option>
+                      {tasks.map((task) => (
+                        <option key={task.id} value={task.id}>
+                          {task.title}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  {TASK_PERMISSIONS.map(([permission, label]) => (
+                    <label className="permission" key={permission}>
+                      <span>{label}</span>
+                      <select
+                        disabled={busy || !selectedTask}
+                        value={
+                          grant(permission, "task", selectedTask)?.effect ??
+                          "none"
+                        }
+                        onChange={(event) =>
+                          onGrant(
+                            permission,
+                            "task",
+                            selectedTask,
                             event.target.value,
                           )
                         }

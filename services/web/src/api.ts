@@ -15,15 +15,23 @@ const messages: Record<string, string> = {
   IDEMPOTENCY_EXPIRED: "Срок повтора истёк. Сверьте текущее состояние.",
   VERSION_CONFLICT:
     "Данные изменились. Черновик сохранён, сверьте актуальную версию.",
-  INVALID_TRANSITION: "Это действие сейчас недоступно для проекта.",
+  INVALID_TRANSITION: "Это действие сейчас недоступно.",
   SECTION_IN_USE: "Раздел ещё используется. Сначала измените связанные записи.",
+  DEPENDENTS_OPEN: "Сначала решите, что делать с открытыми подзадачами.",
+  CYCLE_DETECTED: "Нельзя создать цикл во вложенности задач.",
+  PLAN_RELEASE_REQUIRED: "Сначала освободите связанный план.",
+  MISSING_ACCESS: "У исполнителя недостаточно доступа.",
   PAYLOAD_TOO_LARGE: "Слишком большой запрос. Сократите текст.",
   TEMPORARILY_UNAVAILABLE: "Сервис временно недоступен. Попробуйте позже.",
 };
 
 function retryableWrite(path: string, method: string) {
   if (method === "GET") return false;
-  return path.startsWith("/agents") || path.startsWith("/projects");
+  return (
+    path.startsWith("/agents") ||
+    path.startsWith("/projects") ||
+    path.startsWith("/tasks")
+  );
 }
 
 export async function api<T>(
@@ -37,7 +45,10 @@ export async function api<T>(
   if (csrf) headers["X-CSRF-Token"] = csrf;
   if (!["GET", "DELETE"].includes(method) || path.includes("/token"))
     headers["Idempotency-Key"] = crypto.randomUUID();
-  if (method === "DELETE" && path.startsWith("/projects"))
+  if (
+    method === "DELETE" &&
+    (path.startsWith("/projects") || path.startsWith("/tasks"))
+  )
     headers["Idempotency-Key"] = crypto.randomUUID();
   const persist = retryableWrite(path, method);
   const payload = body === undefined ? undefined : JSON.stringify(body);
@@ -64,8 +75,10 @@ export async function api<T>(
     if (persist && response.status >= 500)
       throw new Error("Сервис временно недоступен.");
     // A truncated response leaves the command outcome unknown. Retain its key.
-    const data: { error?: { code?: string }; detail?: string } =
-      await response.json();
+    const data: {
+      error?: { code?: string; details?: Record<string, unknown> };
+      detail?: string;
+    } = await response.json();
     if (persist && data.error?.code === "OPERATION_IN_PROGRESS")
       throw new Error("Операция ещё выполняется.");
     if (persist) sessionStorage.removeItem(retrySlot);
@@ -110,9 +123,24 @@ export async function api<T>(
     );
     error.status = response.status;
     error.code = code;
+    error.details =
+      data.error?.details && typeof data.error.details === "object"
+        ? data.error.details
+        : undefined;
     throw error;
   }
   return data as T;
+}
+
+export function commandData<T>(result: CommandResult<T> | T): T {
+  if (
+    result &&
+    typeof result === "object" &&
+    "operation_id" in result &&
+    "data" in result
+  )
+    return (result as CommandResult<T>).data;
+  return result as T;
 }
 
 export async function command<T>(
@@ -122,9 +150,17 @@ export async function command<T>(
   csrf?: string,
 ) {
   const result = await api<CommandResult<T> | T>(path, method, body, csrf);
-  if (result && typeof result === "object" && "data" in result)
-    return (result as CommandResult<T>).data;
-  return result as T;
+  return commandData(result);
+}
+
+export async function loadPage<T>(path: string) {
+  const page: Page<T> = await api(path);
+  return {
+    items: page.items ?? [],
+    next_cursor: page.next_cursor ?? null,
+    truncated: Boolean(page.truncated),
+    as_of: page.as_of ?? "",
+  };
 }
 
 export async function loadPages<T>(path: string) {
@@ -133,16 +169,21 @@ export async function loadPages<T>(path: string) {
   const seen = new Set<string>();
   do {
     const join = path.includes("?") ? "&" : "?";
-    const page: Page<T> = await api(
+    const page: Page<T> = await loadPage<T>(
       cursor ? path + join + "cursor=" + encodeURIComponent(cursor) : path,
     );
-    all.push(...(page.items ?? []));
+    all.push(...page.items);
     cursor = page.next_cursor;
     if (cursor && seen.has(cursor))
       throw new Error("Не удалось загрузить список.");
     if (cursor) seen.add(cursor);
   } while (cursor);
   return all;
+}
+
+export function withCursor(path: string, cursor: string) {
+  const join = path.includes("?") ? "&" : "?";
+  return path + join + "cursor=" + encodeURIComponent(cursor);
 }
 
 export function query(

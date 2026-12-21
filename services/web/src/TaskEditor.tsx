@@ -1,3 +1,4 @@
+import { SeriesPanel } from "./SeriesPanel";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { api, command, commandData, loadPages, query } from "./api";
 import { clearTaskDraft, loadTaskDraft, saveTaskDraft } from "./drafts";
@@ -159,6 +160,7 @@ export function TaskEditor({
   onClose,
   onChanged,
   onOpen,
+  onPlan,
   onRetry,
 }: {
   taskId: string | null;
@@ -178,6 +180,7 @@ export function TaskEditor({
   onClose: () => void;
   onChanged: () => Promise<void>;
   onOpen: (id: string) => void;
+  onPlan: (task: Task) => void;
   onRetry: (retry: () => Promise<unknown>) => void;
 }) {
   const [task, setTask] = useState<Task | null>(null);
@@ -1107,6 +1110,20 @@ export function TaskEditor({
         {task && (
           <>
             <div className="actions project-block">
+              {writable &&
+                !task.plan_interval &&
+                task.status !== "done" &&
+                task.status !== "cancelled" && (
+                  <button
+                    type="button"
+                    disabled={
+                      busy || !!conflict || fieldsChanged() || locationChanged()
+                    }
+                    onClick={() => onPlan(task)}
+                  >
+                    Запланировать время
+                  </button>
+                )}
               {writable && task.status !== "done" && (
                 <button
                   type="button"
@@ -1446,6 +1463,23 @@ export function TaskEditor({
               )}
             </div>
             <div className="project-block">
+              {writable &&
+                (fieldsChanged() || locationChanged() || conflict ? (
+                  <p>
+                    Сохраните изменения перед настройкой повторов и времени.
+                  </p>
+                ) : (
+                  <SeriesPanel
+                    key={task.id + ":" + task.version}
+                    task={task}
+                    csrf={session.csrf_token}
+                    zone={zone}
+                    onChanged={async () => {
+                      await loadCard(task.id, true);
+                      await onChanged();
+                    }}
+                  />
+                ))}
               <h3>История</h3>
               {history.length === 0 && (
                 <p className="muted">Записей пока нет.</p>

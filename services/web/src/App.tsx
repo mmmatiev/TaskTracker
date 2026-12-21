@@ -1,3 +1,5 @@
+import { PlanningSettings } from "./PlanningSettings";
+import { useWorkspaceEvents } from "./useWorkspaceEvents";
 import {
   useEffect,
   useMemo,
@@ -40,7 +42,8 @@ import {
   todayIso,
 } from "./task";
 import { TaskEditor } from "./TaskEditor";
-import { CalendarPane, TasksPanel } from "./TasksPanel";
+import { CalendarView } from "./CalendarView";
+import { TasksPanel } from "./TasksPanel";
 import { defaultTimeZone, dueFromDraft, formatDay } from "./time";
 import type {
   Agent,
@@ -371,7 +374,17 @@ export function App() {
     return fresh;
   }
 
+  const [planningTask, setPlanningTask] = useState<Task | null>(null);
+  const [calendarRevision, setCalendarRevision] = useState(0);
+  useWorkspaceEvents(Boolean(session), () => {
+    if (panel === "settings") return;
+    void refreshAll().catch((err: ApiError) => {
+      if (err.status === 401) resetSession();
+      else setError(err.message);
+    });
+  });
   async function refreshAll() {
+    setCalendarRevision((v) => v + 1);
     await refreshAgents();
     const all = await refreshProjects();
     if (panel === "agents" || workspace) await loadAllTasks();
@@ -594,6 +607,7 @@ export function App() {
 
   function resetSession() {
     setSession(null);
+    setPlanningTask(null);
     setSearch("");
     setGrantProject("");
     setGrantTask("");
@@ -1762,6 +1776,13 @@ export function App() {
         )}
         {panel === "settings" ? (
           <div className="content">
+            {settings && (
+              <PlanningSettings
+                settings={settings}
+                csrf={session.csrf_token}
+                onChanged={refreshAll}
+              />
+            )}
             <SettingsPanel
               currentPassword={currentPassword}
               newPassword={newPassword}
@@ -2014,17 +2035,17 @@ export function App() {
                 }}
               />
             )}
-            {panel === "today" && shownMode !== "list" && (
-              <CalendarPane
+            {panel === "today" && shownMode !== "list" && settings && (
+              <CalendarView
+                session={session}
+                settings={settings}
+                revision={calendarRevision}
                 day={day || clockToday}
-                today={clockToday}
-                zone={zone}
-                tasks={allTasks}
-                projects={projects}
-                completing={completing}
                 onDay={setDay}
                 onOpen={openTask}
-                onComplete={(task) => void run(() => completeFromList(task))}
+                onChanged={refreshAll}
+                planningTask={planningTask}
+                onPlanned={() => setPlanningTask(null)}
               />
             )}
           </div>
@@ -2335,6 +2356,13 @@ export function App() {
       {editor && (
         <TaskEditor
           key={editor.id ?? "new-child:" + editor.parent_id}
+          onPlan={(task) => {
+            closeEditor();
+            setPlanningTask(task);
+            setDay(task.plan_date || clockToday);
+            setMode(tiny ? "calendar" : "both");
+            setPanel("today");
+          }}
           taskId={editor.id}
           creating={editor.creating}
           seed={{

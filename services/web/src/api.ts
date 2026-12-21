@@ -28,6 +28,9 @@ const messages: Record<string, string> = {
 function retryableWrite(path: string, method: string) {
   if (method === "GET") return false;
   return (
+    path === "/settings" ||
+    path.startsWith("/calendar/") ||
+    path.startsWith("/series/") ||
     path.startsWith("/agents") ||
     path.startsWith("/projects") ||
     path.startsWith("/tasks")

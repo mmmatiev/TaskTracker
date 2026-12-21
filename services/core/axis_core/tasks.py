@@ -322,7 +322,10 @@ def task_fields(row, links):
 
 
 def task_dto(conn, row, include=None):
+    from axis_core.calendar import attach_plan
+
     data = task_fields(row, current_links(conn, row["id"]))
+    attach_plan(conn, data, row["workspace_id"], row["id"])
     data["children_progress"] = children_progress(conn, row["id"])
     wanted = set()
     if include:
@@ -362,7 +365,10 @@ def cached_task(conn, actor, row, include=None):
         data = dict(data)
     data["children_progress"] = children_progress(conn, row["id"], actor)
     redact_parents(conn, actor, [data])
-    data["plan_interval"] = None
+    if actor["role"] == "owner":
+        from axis_core.calendar import attach_plan
+
+        attach_plan(conn, data, row["workspace_id"], row["id"])
     if include:
         extra = task_dto(conn, row, include)
         if "checklist" in extra:
@@ -440,8 +446,14 @@ def bump_task(conn, task_id, **fields):
         sets.append(f"{key}=%s")
         args.append(value)
     args.append(task_id)
-    conn.execute(f"UPDATE task SET {', '.join(sets)} WHERE id=%s", args)
-    return conn.execute("SELECT * FROM task WHERE id=%s", (task_id,)).fetchone()
+    updated = conn.execute(
+        f"UPDATE task SET {', '.join(sets)} WHERE id=%s RETURNING *", args
+    ).fetchone()
+    if updated["series_id"] and "plan_date" in fields:
+        from axis_core.series_apply import note_plan_override
+
+        note_plan_override(conn, updated)
+    return updated
 
 
 def next_order(conn, wid, parent_id):
@@ -1286,6 +1298,10 @@ def patch_task(task_id: str, request: Request, body: dict):
             require_live(row)
             check_version(row, body["expected_version"])
             patch = body["patch"]
+            if "plan_date" in patch:
+                from axis_core.calendar import ensure_plan_released
+
+                ensure_plan_released(conn, row)
             due_date, due_at, due_timezone = (
                 parse_due(patch["due"])
                 if "due" in patch

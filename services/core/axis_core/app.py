@@ -1,20 +1,39 @@
+import asyncio
 import os
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import JSONResponse
 
-from axis_core import agents, http, projects, sessions, tasks
+from axis_core import agents, calendar, http, preferences, projects, series, sessions, tasks
 from axis_core.dependencies import status
+from axis_core.series_queue import serve
 
-public_app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+
+@asynccontextmanager
+async def _lifespan(_app):
+    stop = asyncio.Event()
+    worker = asyncio.create_task(serve(stop))
+    try:
+        yield
+    finally:
+        stop.set()
+        worker.cancel()
+        await asyncio.gather(worker, return_exceptions=True)
+
+
+public_app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=_lifespan)
 internal_app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
 
 http.install(public_app)
+public_app.include_router(calendar.router, prefix="/api/v1")
+public_app.include_router(preferences.router, prefix="/api/v1")
 public_app.include_router(sessions.router, prefix="/api/v1")
 public_app.include_router(agents.router, prefix="/api/v1")
 public_app.include_router(projects.router, prefix="/api/v1")
 public_app.include_router(tasks.router, prefix="/api/v1")
+public_app.include_router(series.router, prefix="/api/v1")
 
 
 @public_app.get("/live")

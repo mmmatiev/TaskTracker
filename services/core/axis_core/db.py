@@ -168,11 +168,21 @@ def command(conn, actor_id, request, body, execute):
         del safe["secret"]
         saved = dict(result, data=dict(safe, secret_already_issued=True))
     created = (
-        operation in ("POST /api/v1/agents", "POST /api/v1/projects", "POST /api/v1/tasks")
+        operation
+        in (
+            "POST /api/v1/agents",
+            "POST /api/v1/projects",
+            "POST /api/v1/tasks",
+            "POST /api/v1/calendar/intervals",
+        )
         or (operation.startswith("POST /api/v1/projects/") and operation.endswith("/sections"))
         or (
             operation.startswith("POST /api/v1/tasks/")
-            and (operation.endswith("/checklist") or operation.endswith("/comments"))
+            and (
+                operation.endswith("/checklist")
+                or operation.endswith("/comments")
+                or operation.endswith("/series")
+            )
         )
     )
     status = 201 if created else 200

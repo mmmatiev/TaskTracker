@@ -1022,6 +1022,13 @@ def delete_section(project_id: str, section_id: str, request: Request, body: dic
                 if dest["id"] == row["id"]:
                     fail(422, "VALIDATION_ERROR")
             from axis_core.tasks import move_section_tasks
+            from axis_core.series_apply import section_in_use
+
+            busy = section_in_use(conn, row["id"])
+            if busy:
+                raise HTTPException(
+                    409, detail={"code": "SECTION_IN_USE", "details": {"series_id": busy}}
+                )
 
             moved = move_section_tasks(
                 conn,

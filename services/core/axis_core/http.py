@@ -27,6 +27,9 @@ MESSAGES = {
     "DEPENDENTS_OPEN": "Есть открытые подзадачи. Выберите, как завершить родителя.",
     "CYCLE_DETECTED": "Нельзя создать цикл во вложенности задач.",
     "INVALID_CURSOR": "Список изменился. Откройте его заново.",
+    "SCHEDULE_CONFLICT": "Выбранное время пересекается с другим интервалом или выходит за ограничения.",
+    "PLAN_RELEASE_REQUIRED": "Сначала освободите интервал в календаре.",
+    "RESET_REQUIRED": "Обновите данные календаря.",
     "SECTION_IN_USE": "Раздел ещё используется будущими повторами.",
 }
 
@@ -78,6 +81,8 @@ def install(app):
     async def http_error(request, exc):
         if isinstance(exc, OpenDependents):
             return error(409, exc.detail, {"open_children": exc.children})
+        if isinstance(exc.detail, dict) and isinstance(exc.detail.get("code"), str):
+            return error(exc.status_code, exc.detail["code"], exc.detail.get("details"))
         code = {404: "NOT_FOUND", 405: "METHOD_NOT_ALLOWED"}.get(exc.status_code, exc.detail)
         return error(exc.status_code, code)
 

@@ -1,0 +1,93 @@
+{
+	auto_https off
+	admin unix//run/caddy-admin/admin.sock
+	servers {
+		metrics
+	}
+}
+
+(routes) {
+	route {
+		request_header -X-Actor
+		request_header -X-Role
+		request_header -X-User-Id
+
+		@internal path /internal/v1 /internal/v1/*
+		respond @internal 404
+
+		@today_method {
+			path /api/v1/today
+			not method GET HEAD
+		}
+		respond @today_method 403
+
+		@json path /mcp /api/v1 /api/v1/*
+		request_body @json {
+			max_size 1MiB
+		}
+
+		@mcp path /mcp
+		reverse_proxy @mcp https://mcp:8444 {
+			transport http {
+				tls_trust_pool file /run/axis/ca.crt
+				tls_server_name mcp
+			}
+			flush_interval -1
+		}
+		@api path /api/v1 /api/v1/*
+		reverse_proxy @api https://haproxy:8445 {
+			transport http {
+				tls_trust_pool file /run/axis/ca.crt
+				tls_server_name edge
+			}
+			flush_interval -1
+		}
+		reverse_proxy https://web:8443 {
+			transport http {
+				tls_trust_pool file /run/axis/ca.crt
+				tls_server_name web
+			}
+		}
+	}
+}
+
+:443 {
+	tls /run/axis/tls.crt /run/axis/tls.key
+	log {
+		output stdout
+		format json
+	}
+	route {
+		@denied remote_ip 10.214.61.20/32
+		handle @denied {
+			header X-Edge-ACL deny
+			respond "denied" 403
+		}
+		@allowed remote_ip 127.0.0.0/8 ::1/128 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16
+		handle @allowed {
+			import routes
+		}
+		handle {
+			header X-Edge-ACL deny
+			respond "denied" 403
+		}
+	}
+}
+
+:444 {
+	tls /run/axis/tls.crt /run/axis/tls.key
+	log {
+		output stdout
+		format json
+	}
+	route {
+		@allowed remote_ip 10.214.61.10/32 127.0.0.1/32
+		handle @allowed {
+			import routes
+		}
+		handle {
+			header X-Edge-ACL deny
+			respond "denied" 403
+		}
+	}
+}

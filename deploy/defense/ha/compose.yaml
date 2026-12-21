@@ -1,0 +1,291 @@
+name: axis-defense
+
+services:
+  edge:
+    ports: !override
+      - 127.0.0.1:19464:443
+
+  postgres:
+    image: !override axis-defense-haproxy:local
+    build: ./defense/ha/haproxy
+    mem_limit: 64m
+    hostname: postgres
+    environment: !override {}
+    entrypoint: !override
+      - /usr/local/bin/docker-entrypoint.sh
+    command: !override
+      - haproxy
+      - -f
+      - /usr/local/etc/haproxy/haproxy.cfg
+    volumes: !override
+      - ./defense/ha/haproxy/dbproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
+    tmpfs: !override []
+    healthcheck: !override
+      test:
+        - CMD-SHELL
+        - "printf 'GET /health HTTP/1.0\\r\\n\\r\\n' | nc -w 2 127.0.0.1 8090 | grep -q ' 200 '"
+      interval: 5s
+      timeout: 4s
+      retries: 30
+      start_period: 20s
+    ports: !override
+      - 127.0.0.1:8404:8404
+    labels:
+      axis.role: dbproxy
+      axis.stage: "5"
+    depends_on:
+      pg1: {condition: service_healthy}
+      pg2: {condition: service_healthy}
+    networks:
+      core_db:
+        aliases: [postgres]
+      pg_cluster: {}
+
+  rabbitmq:
+    image: !override axis-defense-haproxy:local
+    build: ./defense/ha/haproxy
+    mem_limit: 64m
+    hostname: rabbitmq
+    environment: !override {}
+    entrypoint: !override
+      - /usr/local/bin/docker-entrypoint.sh
+    command: !override
+      - haproxy
+      - -f
+      - /usr/local/etc/haproxy/haproxy.cfg
+    volumes: !override
+      - ./defense/ha/haproxy/mqproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
+    tmpfs: !override []
+    healthcheck: !override
+      test:
+        - CMD-SHELL
+        - "printf 'GET /health HTTP/1.0\\r\\n\\r\\n' | nc -w 2 127.0.0.1 8091 | grep -q ' 200 '"
+      interval: 5s
+      timeout: 4s
+      retries: 36
+      start_period: 30s
+    labels:
+      axis.role: mqproxy
+      axis.stage: "5"
+    depends_on:
+      mq1: {condition: service_healthy}
+      mq2: {condition: service_healthy}
+      mq3: {condition: service_healthy}
+    networks:
+      core_mq:
+        aliases: [rabbitmq]
+      worker_mq:
+        aliases: [rabbitmq]
+      mq_cluster: {}
+
+  core:
+    networks:
+      core_db: {}
+      core_mq: {}
+  worker:
+    networks:
+      worker_mq: {}
+
+  etcd1: &etcd
+    build: ./defense/ha/etcd
+    image: axis-defense-etcd:local
+    mem_limit: 128m
+    init: true
+    restart: unless-stopped
+    environment: {ETCD_NAME: etcd1}
+    entrypoint: ["/bin/sh", "/opt/axis/start.sh"]
+    volumes:
+      - ./defense/ha/etcd/start.sh:/opt/axis/start.sh:ro
+      - etcd1_data:/etcd-data
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:2379/health | grep -q true"]
+      interval: 5s
+      timeout: 4s
+      retries: 24
+      start_period: 5s
+    networks: [pg_cluster, observe]
+  etcd2:
+    <<: *etcd
+    environment: {ETCD_NAME: etcd2}
+    volumes:
+      - ./defense/ha/etcd/start.sh:/opt/axis/start.sh:ro
+      - etcd2_data:/etcd-data
+  etcd3:
+    <<: *etcd
+    environment: {ETCD_NAME: etcd3}
+    volumes:
+      - ./defense/ha/etcd/start.sh:/opt/axis/start.sh:ro
+      - etcd3_data:/etcd-data
+
+  pg1: &pg
+    build: ./defense/ha/patroni
+    image: axis-defense-patroni:local
+    mem_limit: 512m
+    shm_size: 128mb
+    init: true
+    restart: unless-stopped
+    hostname: pg1
+    environment: {PATRONI_NAME: pg1}
+    entrypoint: ["/bin/bash", "/opt/axis/entrypoint.sh"]
+    volumes:
+      - ./defense/.local/postgres:/run/axis:ro
+      - ./defense/ha/postgres/entrypoint.sh:/opt/axis/entrypoint.sh:ro
+      - ./defense/ha/postgres/render_patroni.py:/opt/axis/render_patroni.py:ro
+      - ./defense/ha/postgres/post_init.sh:/opt/axis/post_init.sh:ro
+      - ./defense/ha/postgres/admit.py:/opt/axis/admit.py:ro
+      - pg1_data:/var/lib/postgresql/data
+      - pg_backup:/backup
+      - pg_admit:/admit
+    tmpfs: [/tmp/axis-pg]
+    healthcheck:
+      test:
+        - CMD
+        - python3
+        - -c
+        - import urllib.request; urllib.request.urlopen("http://127.0.0.1:8008/health", timeout=3).read()
+      interval: 10s
+      timeout: 5s
+      retries: 40
+      start_period: 90s
+    depends_on:
+      etcd1: {condition: service_healthy}
+      etcd2: {condition: service_healthy}
+      etcd3: {condition: service_healthy}
+    networks: [pg_cluster, observe]
+  pg2:
+    <<: *pg
+    hostname: pg2
+    environment: {PATRONI_NAME: pg2}
+    volumes:
+      - ./defense/.local/postgres:/run/axis:ro
+      - ./defense/ha/postgres/entrypoint.sh:/opt/axis/entrypoint.sh:ro
+      - ./defense/ha/postgres/render_patroni.py:/opt/axis/render_patroni.py:ro
+      - ./defense/ha/postgres/post_init.sh:/opt/axis/post_init.sh:ro
+      - ./defense/ha/postgres/admit.py:/opt/axis/admit.py:ro
+      - pg2_data:/var/lib/postgresql/data
+      - pg_backup:/backup
+      - pg_admit:/admit
+
+  mq1: &mq
+    image: rabbitmq:4.2.5@sha256:7c62473f2354fe988da9adb87aa9682b87cb00cf07ea10188ab4f19137018a88
+    mem_limit: 512m
+    init: true
+    restart: unless-stopped
+    hostname: mq1
+    user: "0:0"
+    environment:
+      RABBITMQ_USE_LONGNAME: "false"
+      HOME: /var/lib/rabbitmq
+    entrypoint: ["/bin/bash", "/opt/axis/start.sh"]
+    volumes:
+      - ./defense/.local/rabbitmq:/run/axis:ro
+      - ./defense/ha/rabbitmq/start.sh:/opt/axis/start.sh:ro
+      - ./defense/ha/rabbitmq/write_definitions.sh:/opt/axis/write_definitions.sh:ro
+      - ./defense/ha/rabbitmq/definitions.json:/opt/axis/definitions.json:ro
+      - ./defense/ha/rabbitmq/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro
+      - ./defense/metrics/rabbitmq/prometheus.conf:/opt/axis-metrics/prometheus.conf:ro
+      - mq1_data:/var/lib/rabbitmq
+      - mq_ready:/cluster-ready
+    tmpfs: [/tmp/axis-rabbit]
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - 'test -f /cluster-ready/ready && /usr/local/bin/gosu rabbitmq rabbitmq-diagnostics -q check_running && /usr/local/bin/gosu rabbitmq rabbitmq-diagnostics -q check_port_listener 5671 && /usr/local/bin/gosu rabbitmq rabbitmq-diagnostics -q check_port_listener 15692'
+      interval: 10s
+      timeout: 10s
+      retries: 30
+      start_period: 180s
+    ports:
+      - 127.0.0.1:15692:15692
+    networks: [mq_cluster, observe]
+  mq2:
+    <<: *mq
+    hostname: mq2
+    volumes:
+      - ./defense/.local/rabbitmq:/run/axis:ro
+      - ./defense/ha/rabbitmq/start.sh:/opt/axis/start.sh:ro
+      - ./defense/ha/rabbitmq/write_definitions.sh:/opt/axis/write_definitions.sh:ro
+      - ./defense/ha/rabbitmq/definitions.json:/opt/axis/definitions.json:ro
+      - ./defense/ha/rabbitmq/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro
+      - ./defense/metrics/rabbitmq/prometheus.conf:/opt/axis-metrics/prometheus.conf:ro
+      - mq2_data:/var/lib/rabbitmq
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - '/usr/local/bin/gosu rabbitmq rabbitmq-diagnostics -q check_running && /usr/local/bin/gosu rabbitmq rabbitmq-diagnostics -q check_port_listener 5671 && /usr/local/bin/gosu rabbitmq rabbitmq-diagnostics -q check_port_listener 15692'
+      interval: 10s
+      timeout: 10s
+      retries: 30
+      start_period: 60s
+    ports: !override
+      - 127.0.0.1:15693:15692
+  mq3:
+    <<: *mq
+    hostname: mq3
+    volumes:
+      - ./defense/.local/rabbitmq:/run/axis:ro
+      - ./defense/ha/rabbitmq/start.sh:/opt/axis/start.sh:ro
+      - ./defense/ha/rabbitmq/write_definitions.sh:/opt/axis/write_definitions.sh:ro
+      - ./defense/ha/rabbitmq/definitions.json:/opt/axis/definitions.json:ro
+      - ./defense/ha/rabbitmq/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro
+      - ./defense/metrics/rabbitmq/prometheus.conf:/opt/axis-metrics/prometheus.conf:ro
+      - mq3_data:/var/lib/rabbitmq
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - '/usr/local/bin/gosu rabbitmq rabbitmq-diagnostics -q check_running && /usr/local/bin/gosu rabbitmq rabbitmq-diagnostics -q check_port_listener 5671 && /usr/local/bin/gosu rabbitmq rabbitmq-diagnostics -q check_port_listener 15692'
+      interval: 10s
+      timeout: 10s
+      retries: 30
+      start_period: 60s
+    ports: !override
+      - 127.0.0.1:15694:15692
+
+  pgbackup:
+    profiles: [backup]
+    image: postgres:17.6-bookworm@sha256:f3bd19c606e442c3d7bdfa8002e03fe260a1023351e0ea4598032022b68dd6e3
+    restart: "no"
+    entrypoint: ["/bin/bash", "/opt/axis/backup.sh"]
+    volumes:
+      - ./defense/.local/postgres:/run/axis:ro
+      - ./defense/ha/backup/backup.sh:/opt/axis/backup.sh:ro
+      - pg_backup:/backup
+    networks: [core_db]
+
+  pgrestore:
+    profiles: [restore]
+    image: postgres:17.6-bookworm@sha256:f3bd19c606e442c3d7bdfa8002e03fe260a1023351e0ea4598032022b68dd6e3
+    restart: "no"
+    entrypoint: ["/bin/bash", "/opt/axis/restore.sh"]
+    environment:
+      AXIS_RECOVERY_TARGET_NAME: ${AXIS_RECOVERY_TARGET_NAME:-}
+      AXIS_RECOVERY_TARGET_TIME: ${AXIS_RECOVERY_TARGET_TIME:-}
+      AXIS_RECOVERY_ACTION: ${AXIS_RECOVERY_ACTION:-pause}
+    volumes:
+      - ./defense/.local/postgres:/run/axis:ro
+      - ./defense/ha/backup/restore.sh:/opt/axis/restore.sh:ro
+      - ./defense/ha/backup/pg_hba.conf:/opt/axis/pg_hba.conf:ro
+      - pg_backup:/backup:ro
+      - pgrestore_data:/var/lib/postgresql/data
+    tmpfs: [/tmp/axis-pg]
+    networks: [restore_net]
+
+networks:
+  pg_cluster: {internal: true, enable_ipv6: false}
+  mq_cluster: {internal: true, enable_ipv6: false}
+  restore_net: {internal: true, enable_ipv6: false}
+  observe: {internal: true, enable_ipv6: false}
+
+volumes:
+  etcd1_data:
+  etcd2_data:
+  etcd3_data:
+  pg1_data:
+  pg2_data:
+  pg_backup:
+  pg_admit:
+  pgrestore_data:
+  mq1_data:
+  mq2_data:
+  mq3_data:
+  mq_ready:

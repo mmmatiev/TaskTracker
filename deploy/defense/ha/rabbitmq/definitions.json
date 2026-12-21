@@ -1,0 +1,62 @@
+{
+  "users": [
+    {
+      "name": "axis_core",
+      "password_hash": "CORE_HASH",
+      "hashing_algorithm": "rabbit_password_hashing_sha256",
+      "tags": []
+    },
+    {
+      "name": "axis_worker",
+      "password_hash": "WORKER_HASH",
+      "hashing_algorithm": "rabbit_password_hashing_sha256",
+      "tags": []
+    }
+  ],
+  "vhosts": [{"name": "axis"}],
+  "permissions": [
+    {
+      "user": "axis_core",
+      "vhost": "axis",
+      "configure": "^(results|axis[.]jobs|axis[.]retry)$",
+      "write": "^axis[.](jobs|retry)$",
+      "read": "^results$"
+    },
+    {
+      "user": "axis_worker",
+      "vhost": "axis",
+      "configure": "^(jobs|axis[.]results|axis[.]retry)$",
+      "write": "^axis[.](results|retry)$",
+      "read": "^jobs$"
+    }
+  ],
+  "exchanges": [
+    {"name": "axis.jobs", "vhost": "axis", "type": "direct", "durable": true, "auto_delete": false, "internal": false, "arguments": {}},
+    {"name": "axis.results", "vhost": "axis", "type": "direct", "durable": true, "auto_delete": false, "internal": false, "arguments": {}},
+    {"name": "axis.retry", "vhost": "axis", "type": "direct", "durable": true, "auto_delete": false, "internal": false, "arguments": {}}
+  ],
+  "queues": [
+    {"name": "jobs", "vhost": "axis", "durable": true, "auto_delete": false, "arguments": {"x-queue-type": "quorum"}},
+    {"name": "results", "vhost": "axis", "durable": true, "auto_delete": false, "arguments": {"x-queue-type": "quorum"}},
+    {"name": "jobs.retry.15", "vhost": "axis", "durable": true, "auto_delete": false, "arguments": {"x-queue-type": "quorum", "x-message-ttl": 15000, "x-dead-letter-exchange": "axis.jobs", "x-dead-letter-routing-key": "series.expand"}},
+    {"name": "jobs.retry.60", "vhost": "axis", "durable": true, "auto_delete": false, "arguments": {"x-queue-type": "quorum", "x-message-ttl": 60000, "x-dead-letter-exchange": "axis.jobs", "x-dead-letter-routing-key": "series.expand"}},
+    {"name": "jobs.retry.300", "vhost": "axis", "durable": true, "auto_delete": false, "arguments": {"x-queue-type": "quorum", "x-message-ttl": 300000, "x-dead-letter-exchange": "axis.jobs", "x-dead-letter-routing-key": "series.expand"}},
+    {"name": "jobs.dlq", "vhost": "axis", "durable": true, "auto_delete": false, "arguments": {"x-queue-type": "quorum"}},
+    {"name": "results.retry.15", "vhost": "axis", "durable": true, "auto_delete": false, "arguments": {"x-queue-type": "quorum", "x-message-ttl": 15000, "x-dead-letter-exchange": "axis.results", "x-dead-letter-routing-key": "series.expanded"}},
+    {"name": "results.retry.60", "vhost": "axis", "durable": true, "auto_delete": false, "arguments": {"x-queue-type": "quorum", "x-message-ttl": 60000, "x-dead-letter-exchange": "axis.results", "x-dead-letter-routing-key": "series.expanded"}},
+    {"name": "results.retry.300", "vhost": "axis", "durable": true, "auto_delete": false, "arguments": {"x-queue-type": "quorum", "x-message-ttl": 300000, "x-dead-letter-exchange": "axis.results", "x-dead-letter-routing-key": "series.expanded"}},
+    {"name": "results.dlq", "vhost": "axis", "durable": true, "auto_delete": false, "arguments": {"x-queue-type": "quorum"}}
+  ],
+  "bindings": [
+    {"source": "axis.jobs", "vhost": "axis", "destination": "jobs", "destination_type": "queue", "routing_key": "series.expand", "arguments": {}},
+    {"source": "axis.results", "vhost": "axis", "destination": "results", "destination_type": "queue", "routing_key": "series.expanded", "arguments": {}},
+    {"source": "axis.retry", "vhost": "axis", "destination": "jobs.retry.15", "destination_type": "queue", "routing_key": "jobs.15", "arguments": {}},
+    {"source": "axis.retry", "vhost": "axis", "destination": "jobs.retry.60", "destination_type": "queue", "routing_key": "jobs.60", "arguments": {}},
+    {"source": "axis.retry", "vhost": "axis", "destination": "jobs.retry.300", "destination_type": "queue", "routing_key": "jobs.300", "arguments": {}},
+    {"source": "axis.retry", "vhost": "axis", "destination": "jobs.dlq", "destination_type": "queue", "routing_key": "jobs.dlq", "arguments": {}},
+    {"source": "axis.retry", "vhost": "axis", "destination": "results.retry.15", "destination_type": "queue", "routing_key": "results.15", "arguments": {}},
+    {"source": "axis.retry", "vhost": "axis", "destination": "results.retry.60", "destination_type": "queue", "routing_key": "results.60", "arguments": {}},
+    {"source": "axis.retry", "vhost": "axis", "destination": "results.retry.300", "destination_type": "queue", "routing_key": "results.300", "arguments": {}},
+    {"source": "axis.retry", "vhost": "axis", "destination": "results.dlq", "destination_type": "queue", "routing_key": "results.dlq", "arguments": {}}
+  ]
+}

@@ -1,0 +1,156 @@
+# Two pods for stage 6.1. A single-node cluster does not satisfy the exam:
+# required anti-affinity must place the pods on two different nodes.
+# Create Secret axis-core-run and axis-haproxy-run on the cluster.
+# Do not commit certificates or passwords.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: axis-defense
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: axis-core
+  namespace: axis-defense
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: axis-core
+  template:
+    metadata:
+      labels:
+        app: axis-core
+    spec:
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector:
+                matchLabels:
+                  app: axis-core
+              topologyKey: kubernetes.io/hostname
+      containers:
+        - name: core
+          image: axis-core:defense
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: AXIS_PROFILE
+              value: defense
+            - name: AXIS_ORIGIN
+              value: https://127.0.0.1:19464
+            - name: AXIS_CACHE_GENERATION
+              value: defense-v1
+          ports:
+            - name: api
+              containerPort: 8445
+            - name: internal
+              containerPort: 8446
+          volumeMounts:
+            - name: run
+              mountPath: /run/axis
+              readOnly: true
+      volumes:
+        - name: run
+          secret:
+            secretName: axis-core-run
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: axis-core
+  namespace: axis-defense
+spec:
+  clusterIP: None
+  selector:
+    app: axis-core
+  ports:
+    - name: api
+      port: 8445
+      targetPort: api
+    - name: internal
+      port: 8446
+      targetPort: internal
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: axis-haproxy
+  namespace: axis-defense
+data:
+  haproxy.cfg: |
+    global
+        maxconn 200
+        ssl-default-bind-options ssl-min-ver TLSv1.2 no-tls-tickets
+        ssl-default-server-options ssl-min-ver TLSv1.2
+    resolvers kube
+        nameserver dns 10.96.0.10:53
+        resolve_retries 3
+        timeout resolve 1s
+        hold valid 5s
+        accepted_payload_size 8192
+    defaults
+        mode http
+        timeout connect 3s
+        timeout client 60s
+        timeout server 60s
+        timeout tunnel 1h
+        timeout check 2s
+        option httplog
+        option log-health-checks
+    frontend from_edge
+        bind :8445 ssl crt /run/axis/tls.pem
+        acl api path_beg /api/v1
+        http-request deny if !api
+        default_backend cores
+    frontend observe
+        bind 127.0.0.1:8404
+        acl metrics path /metrics
+        http-request use-service prometheus-exporter if metrics
+        http-request deny if !metrics
+    backend cores
+        balance roundrobin
+        option httpchk
+        http-check send meth GET uri /ready ver HTTP/1.1 hdr Host core
+        http-check expect status 200
+        http-response set-header X-Axis-Replica %[srv_name]
+        server-template core 1-2 axis-core.axis-defense.svc.cluster.local:8445 check resolvers kube init-addr none resolve-prefer ipv4 inter 2s fall 3 rise 2 ssl verify required ca-file /run/axis/ca.crt sni str("core") check-sni str("core")
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: axis-haproxy
+  namespace: axis-defense
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: axis-haproxy
+  template:
+    metadata:
+      labels:
+        app: axis-haproxy
+    spec:
+      containers:
+        - name: haproxy
+          image: haproxy:2.8-alpine
+          args: ["-W", "-db", "-f", "/usr/local/etc/haproxy/haproxy.cfg"]
+          ports:
+            - name: api
+              containerPort: 8445
+            - name: metrics
+              containerPort: 8404
+          volumeMounts:
+            - name: config
+              mountPath: /usr/local/etc/haproxy/haproxy.cfg
+              subPath: haproxy.cfg
+              readOnly: true
+            - name: run
+              mountPath: /run/axis
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: axis-haproxy
+        - name: run
+          secret:
+            secretName: axis-haproxy-run

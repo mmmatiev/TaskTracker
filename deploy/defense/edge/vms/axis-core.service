@@ -1,0 +1,19 @@
+[Unit]
+Description=Axis Vector Core on a defense VM
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=axis
+Group=axis
+WorkingDirectory=/opt/axis/core
+Environment=AXIS_PROFILE=defense
+Environment=AXIS_ORIGIN=https://127.0.0.1:19464
+Environment=AXIS_CACHE_GENERATION=defense-v1
+ExecStart=/opt/axis/venv/bin/python -m axis_core
+Restart=on-failure
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

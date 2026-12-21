@@ -5,6 +5,7 @@ import access
 import projects
 import secrets
 import subprocess
+import tasks
 from smoke import compose, execute, readiness, require, routes, smoke
 
 PROJECT = "axis-test-" + secrets.token_hex(5)
@@ -40,11 +41,12 @@ def exercise():
     migrate("downgrade", "base")
     require(db("SELECT to_regclass('public.workspace') IS NULL") == "t", "Downgrade failed")
     migrate("upgrade", "head")
-    print("Alembic 003 → base → 003 OK")
+    print("Alembic 004 → base → 004 OK")
     compose("up", "-d", "--wait", "--no-deps", "core")
     readiness()
     cookie, csrf, session = access.exercise(db)
     projects.exercise(db, cookie, csrf, session)
+    tasks.exercise(db, cookie, csrf, session)
 
     for profile in ("daily", "defense", "local"):
         os.environ["AXIS_PROFILE"] = profile

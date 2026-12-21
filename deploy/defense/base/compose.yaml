@@ -1,0 +1,50 @@
+# База защиты, этапы 1–4 и 7.1. Наложение на deploy/compose.yaml.
+# Прокси HAProxy и маршруты Caddy задаёт каталог edge. Узлы pg1 pg2 mq1 mq2 mq3 задаёт каталог ha.
+# Здесь нет второго haproxy и нет второй пары БД или брокера.
+# Имена Daily сохраняются. Клиенты по-прежнему ходят в DNS postgres, redis и rabbitmq.
+# Секреты — deploy/defense/.local, не Daily deploy/.local.
+# Тома edge, haproxy и waf после файла edge переписывает defense/wire.yaml.
+
+name: axis-defense
+services:
+  edge:
+    ports: !override
+      - "127.0.0.1:19464:443"
+  web:
+    environment:
+      AXIS_PROFILE: defense
+    volumes: !override
+      - ./defense/.local/web:/run/axis:ro
+  core:
+    environment:
+      AXIS_PROFILE: defense
+      AXIS_ORIGIN: https://localhost:19464
+    volumes: !override
+      - ./defense/.local/core:/run/axis:ro
+  mcp:
+    environment:
+      AXIS_PROFILE: defense
+    volumes: !override
+      - ./defense/.local/mcp:/run/axis:ro
+  worker:
+    environment:
+      AXIS_PROFILE: defense
+    volumes: !override
+      - ./defense/.local/worker:/run/axis:ro
+  postgres:
+    volumes: !override
+      - ./defense/.local/postgres:/run/axis:ro
+      - ./postgres/start.sh:/opt/axis/start.sh:ro
+      - ./postgres/pg_hba.conf:/opt/axis/pg_hba.conf:ro
+      - ./postgres/init.sh:/docker-entrypoint-initdb.d/10-axis.sh:ro
+      - postgres_data:/var/lib/postgresql/data
+  redis:
+    volumes: !override
+      - ./defense/.local/redis:/run/axis:ro
+      - ./redis/start.sh:/opt/axis/start.sh:ro
+  rabbitmq:
+    volumes: !override
+      - ./defense/.local/rabbitmq:/run/axis:ro
+      - ./rabbitmq/start.sh:/opt/axis/start.sh:ro
+      - ./rabbitmq/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro
+      - rabbit_data:/var/lib/rabbitmq

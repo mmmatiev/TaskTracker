@@ -1,4 +1,5 @@
 import type { FormEvent } from "react";
+import { Mark } from "./icons";
 
 export function LoginScreen({
   login,
@@ -20,7 +21,7 @@ export function LoginScreen({
   return (
     <main className="login-shell">
       <div className="brand">
-        <span className="mark">↗</span> Axis Vector
+        <Mark /> Axis Vector
       </div>
       <div className="login-card">
         <p className="eyebrow">ВАШЕ РАБОЧЕЕ ПРОСТРАНСТВО</p>

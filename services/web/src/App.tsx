@@ -1,4 +1,11 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 import { AgentsPanel } from "./AgentsPanel";
 import { api, command, loadPage, loadPages, query, withCursor } from "./api";
 import { ContextEditor } from "./ContextEditor";
@@ -10,15 +17,31 @@ import {
   saveContextDraft,
   saveProjectDraft,
 } from "./drafts";
+import { Icon, Mark } from "./icons";
 import { LoginScreen } from "./LoginScreen";
 import { Modal } from "./Modal";
+import {
+  loadSplit,
+  loadTheme,
+  resolvedTheme,
+  saveSplit,
+  saveTheme,
+  subscribeTheme,
+  type ThemeChoice,
+} from "./prefs";
 import { draftFromProject, ProjectForm } from "./ProjectForm";
 import { ProjectsPanel } from "./ProjectsPanel";
 import { SettingsPanel } from "./SettingsPanel";
-import { dependentsFrom, emptyFilters, isOpen, todayIso } from "./task";
+import {
+  dependentsFrom,
+  emptyFilters,
+  isOpen,
+  projectColor,
+  todayIso,
+} from "./task";
 import { TaskEditor } from "./TaskEditor";
 import { CalendarPane, TasksPanel } from "./TasksPanel";
-import { defaultTimeZone, dueFromDraft } from "./time";
+import { defaultTimeZone, dueFromDraft, formatDay } from "./time";
 import type {
   Agent,
   ApiError,
@@ -38,6 +61,7 @@ import type {
   Task,
   TaskFilters,
   TaskSummary,
+  ViewMode,
 } from "./types";
 
 function contextDraftFrom(context: ProjectContext): ContextDraft {
@@ -86,7 +110,7 @@ export function App() {
   const [newRole, setNewRole] = useState<"viewer" | "executor">("executor");
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
-  const [panel, setPanel] = useState<Panel>("inbox");
+  const [panel, setPanel] = useState<Panel>("today");
   const [search, setSearch] = useState("");
   const [archivedView, setArchivedView] = useState(false);
   const [grantProject, setGrantProject] = useState("");
@@ -138,7 +162,28 @@ export function App() {
     children: TaskSummary[];
   } | null>(null);
   const [day, setDay] = useState("");
-  const [mobilePane, setMobilePane] = useState<"list" | "calendar">("list");
+  const [mode, setMode] = useState<ViewMode>("both");
+  const [navOpen, setNavOpen] = useState(false);
+  const [railCollapsed, setRailCollapsed] = useState(false);
+  const [projectsFolded, setProjectsFolded] = useState(false);
+  const [themeChoice, setThemeChoice] = useState<ThemeChoice>(() =>
+    loadTheme(),
+  );
+  const [resolved, setResolved] = useState<"light" | "dark">(() =>
+    resolvedTheme(loadTheme()),
+  );
+  const [split, setSplit] = useState(() => loadSplit());
+  const [keysOpen, setKeysOpen] = useState(false);
+  const [focusTarget, setFocusTarget] = useState<
+    "quick-title" | "task-search" | null
+  >(null);
+  const [narrow, setNarrow] = useState(
+    () => window.matchMedia("(max-width: 980px)").matches,
+  );
+  const [tiny, setTiny] = useState(
+    () => window.matchMedia("(max-width: 740px)").matches,
+  );
+  const railRef = useRef<HTMLElement>(null);
   const agent = agents.find((item) => item.id === selected);
   const zone = defaultTimeZone(settings?.timezone);
   const visibleProjects = useMemo(() => {
@@ -156,6 +201,7 @@ export function App() {
     allTasksLoaded.current ? allTasks : panel === "inbox" ? tasks : []
   ).filter((item) => !item.project_id && isOpen(item)).length;
   const workspace =
+    panel === "today" ||
     panel === "inbox" ||
     panel === "tasks" ||
     panel === "search" ||
@@ -320,6 +366,7 @@ export function App() {
     setProject(fresh);
     setSections(list);
     setPanel("projects");
+    setNavOpen(false);
     await loadViewTasks("projects", id);
     return fresh;
   }
@@ -339,7 +386,7 @@ export function App() {
       setProject(fresh);
       setSections(list);
     }
-    if (workspace) await loadViewTasks();
+    if (workspace && panel !== "today") await loadViewTasks();
   }
 
   function openTask(id: string) {
@@ -369,11 +416,8 @@ export function App() {
         setSession(value);
         const config = await refreshAgents();
         const all = await refreshProjects();
-        await loadViewTasks("inbox", null, emptyFilters());
         setDay(todayIso(defaultTimeZone(config.timezone)));
-        void loadAllTasks().catch((caught: ApiError) => {
-          setError(caught.message || "Ошибка соединения.");
-        });
+        await loadAllTasks();
         const first = all.find((item) => item.status !== "archived");
         if (first) setGrantProject(first.id);
         const linked = hashTask();
@@ -401,7 +445,70 @@ export function App() {
   }, []);
 
   useEffect(() => {
+    const wide = window.matchMedia("(max-width: 980px)");
+    const phone = window.matchMedia("(max-width: 740px)");
+    const sync = () => {
+      setNarrow(wide.matches);
+      setTiny(phone.matches);
+      if (!wide.matches) setNavOpen(false);
+    };
+    wide.addEventListener("change", sync);
+    phone.addEventListener("change", sync);
+    return () => {
+      wide.removeEventListener("change", sync);
+      phone.removeEventListener("change", sync);
+    };
+  }, []);
+
+  useEffect(() => subscribeTheme(setResolved), []);
+
+  useEffect(() => {
+    if (!focusTarget) return;
+    const node = document.getElementById(focusTarget);
+    if (!node) return;
+    node.focus();
+    setFocusTarget(null);
+  }, [focusTarget, panel, mode, tasks, projectId]);
+
+  useEffect(() => {
+    const node = railRef.current;
+    if (!node) return;
+    const locked = narrow ? !navOpen : railCollapsed;
+    if (locked) node.setAttribute("inert", "");
+    else node.removeAttribute("inert");
+  }, [narrow, navOpen, railCollapsed, session]);
+
+  useEffect(() => {
+    if (!session) {
+      document.title = "Вход · Axis Vector";
+      return;
+    }
+    const title =
+      panel === "today"
+        ? !day || day === todayIso(zone)
+          ? "Сегодня"
+          : formatDay(day, true)
+        : panel === "projects"
+          ? (project?.name ?? (archivedView ? "Архив проектов" : "Проекты"))
+          : panel === "inbox"
+            ? "Входящие"
+            : panel === "tasks"
+              ? "Все задачи"
+              : panel === "search"
+                ? "Поиск"
+                : panel === "archive"
+                  ? "Архив"
+                  : panel === "trash"
+                    ? "Корзина"
+                    : panel === "agents"
+                      ? "Агенты"
+                      : "Настройки";
+    document.title = title + " — Axis Vector";
+  }, [session, panel, day, zone, project, archivedView]);
+
+  useEffect(() => {
     function onKey(event: KeyboardEvent) {
+      if (!session) return;
       const target = event.target as HTMLElement | null;
       const typing =
         target &&
@@ -409,14 +516,34 @@ export function App() {
           target.tagName === "TEXTAREA" ||
           target.tagName === "SELECT" ||
           target.isContentEditable);
+      const dialog =
+        editor ||
+        formOpen ||
+        contextOpen ||
+        sectionsOpen ||
+        sectionArchive ||
+        life ||
+        parentChoice ||
+        keysOpen;
       if (event.key === "Escape" && editor) {
         closeEditor();
         return;
       }
-      if (typing || editor || formOpen || contextOpen || sectionsOpen) return;
+      if (event.key === "Escape" && keysOpen) {
+        setKeysOpen(false);
+        return;
+      }
+      if (event.key === "Escape" && navOpen && !dialog) {
+        setNavOpen(false);
+        return;
+      }
+      if (typing || dialog) return;
       if (event.key === "/" && !event.ctrlKey && !event.metaKey) {
         event.preventDefault();
-        document.getElementById("task-search")?.focus();
+        setNavOpen(false);
+        if (panel !== "search") void run(() => switchPanel("search"));
+        setFocusTarget("task-search");
+        return;
       }
       if (
         event.key === "q" ||
@@ -425,12 +552,45 @@ export function App() {
         event.key === "Й"
       ) {
         event.preventDefault();
-        document.getElementById("quick-title")?.focus();
+        const shown = tiny && mode === "both" ? "list" : mode;
+        const quickHidden =
+          panel === "agents" ||
+          panel === "settings" ||
+          panel === "archive" ||
+          panel === "trash" ||
+          (panel === "projects" && project?.status === "archived") ||
+          (panel === "today" && shown === "calendar");
+        if (quickHidden) {
+          setPanel("today");
+          setMode(tiny ? "list" : "both");
+          if (!day) setDay(todayIso(zone));
+        }
+        setNavOpen(false);
+        setFocusTarget("quick-title");
       }
     }
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [editor, formOpen, contextOpen, sectionsOpen]);
+  }, [
+    editor,
+    formOpen,
+    contextOpen,
+    sectionsOpen,
+    sectionArchive,
+    life,
+    parentChoice,
+    keysOpen,
+    navOpen,
+    panel,
+    mode,
+    tiny,
+    zone,
+    day,
+    project,
+    session,
+    filters,
+    pending,
+  ]);
 
   function resetSession() {
     setSession(null);
@@ -460,7 +620,9 @@ export function App() {
     viewSeq.current += 1;
     allTasksSeq.current += 1;
     setEditor(null);
-    setPanel("inbox");
+    setPanel("today");
+    setNavOpen(false);
+    setMode("both");
   }
 
   async function run(action: () => Promise<void>) {
@@ -523,11 +685,9 @@ export function App() {
       setDay(todayIso(defaultTimeZone(config.timezone)));
       const first = all.find((item) => item.status !== "archived");
       if (first) setGrantProject(first.id);
-      setPanel("inbox");
-      await loadViewTasks("inbox", null, filters);
-      void loadAllTasks().catch((caught: ApiError) => {
-        setError(caught.message || "Ошибка соединения.");
-      });
+      setPanel("today");
+      setMode("both");
+      await loadAllTasks();
       const linked = hashTask();
       if (linked) openTask(linked);
     });
@@ -879,6 +1039,13 @@ export function App() {
 
   async function switchPanel(next: Panel) {
     setPanel(next);
+    setNavOpen(false);
+    if (next === "today") {
+      setDay(todayIso(zone));
+      setMode("both");
+      if (!allTasksLoaded.current) await loadAllTasks();
+      return;
+    }
     if (next === "projects") {
       const first = projects.find((item) =>
         archivedView ? item.status === "archived" : item.status !== "archived",
@@ -916,11 +1083,16 @@ export function App() {
       {
         title,
         project_id: panel === "projects" ? projectId : null,
+        ...(panel === "today" && day ? { plan_date: day } : {}),
       },
       session?.csrf_token,
     );
     if (!created?.id) throw new Error("Не удалось создать задачу.");
     setQuick("");
+    if (panel === "today") {
+      await loadAllTasks();
+      return created;
+    }
     await loadViewTasks();
     if (allTasksLoaded.current) await loadAllTasks();
     if (projectId && panel === "projects") await openProject(projectId);
@@ -1004,56 +1176,113 @@ export function App() {
       />
     );
 
-  const panelTitle =
-    panel === "agents"
-      ? "АГЕНТЫ"
-      : panel === "settings"
-        ? "НАСТРОЙКИ"
-        : panel === "inbox"
-          ? "ВХОДЯЩИЕ"
-          : panel === "tasks"
-            ? "ВСЕ ЗАДАЧИ"
-            : panel === "search"
-              ? "ПОИСК"
-              : panel === "archive"
-                ? "АРХИВ ЗАДАЧ"
-                : panel === "trash"
-                  ? "КОРЗИНА"
-                  : archivedView
-                    ? "АРХИВ"
-                    : "ПРОЕКТЫ";
-
-  const listTitle =
-    panel === "inbox"
-      ? "Входящие"
-      : panel === "tasks"
-        ? "Все задачи"
-        : panel === "search"
-          ? "Поиск"
-          : panel === "archive"
-            ? "Архив задач"
-            : panel === "trash"
-              ? "Корзина"
-              : (project?.name ?? "Проект");
+  const clockToday = todayIso(zone);
+  const shownMode: ViewMode = tiny && mode === "both" ? "list" : mode;
+  const pageTitle =
+    panel === "today"
+      ? !day || day === clockToday
+        ? "Сегодня"
+        : formatDay(day, true)
+      : panel === "inbox"
+        ? "Входящие"
+        : panel === "tasks"
+          ? "Все задачи"
+          : panel === "search"
+            ? "Поиск"
+            : panel === "archive"
+              ? "Архив"
+              : panel === "trash"
+                ? "Корзина"
+                : panel === "agents"
+                  ? "Агенты"
+                  : panel === "settings"
+                    ? "Настройки"
+                    : archivedView
+                      ? "Архив проектов"
+                      : (project?.name ?? "Проекты");
+  const pageHint =
+    panel === "today" && (!day || day === clockToday)
+      ? formatDay(day || clockToday, true)
+      : "";
+  const todayCurrent = panel === "today" && (!day || day === clockToday);
+  const frameClass =
+    "frame" +
+    (narrow
+      ? navOpen
+        ? " mobile-open"
+        : " mini"
+      : railCollapsed
+        ? " mini"
+        : "");
+  const initial = session.name.trim().slice(0, 1).toUpperCase() || "А";
   const listSubtitle =
-    panel === "inbox"
-      ? "Личные записи без проекта · " + inboxCount
-      : "Открытых · " +
-        tasks.filter(isOpen).length +
-        " · всего · " +
-        tasks.length;
+    panel === "today"
+      ? "План и сроки на выбранный день"
+      : panel === "inbox"
+        ? "Личные записи без проекта · " + inboxCount
+        : "Открытых · " +
+          tasks.filter(isOpen).length +
+          " · всего · " +
+          tasks.length;
+  function toggleNav() {
+    if (narrow) setNavOpen((value) => !value);
+    else setRailCollapsed((value) => !value);
+  }
+  function focusQuick() {
+    const quickHidden =
+      panel === "agents" ||
+      panel === "settings" ||
+      panel === "archive" ||
+      panel === "trash" ||
+      (panel === "projects" && project?.status === "archived") ||
+      (panel === "today" && shownMode === "calendar");
+    if (quickHidden) {
+      setPanel("today");
+      setMode(tiny ? "list" : "both");
+      if (!day) setDay(clockToday);
+    }
+    setNavOpen(false);
+    setFocusTarget("quick-title");
+  }
+  function beginSplit(event: ReactPointerEvent<HTMLButtonElement>) {
+    const handle = event.currentTarget;
+    const work = handle.parentElement;
+    if (!work) return;
+    handle.setPointerCapture(event.pointerId);
+    const move = (ev: PointerEvent) => {
+      if (!handle.hasPointerCapture(ev.pointerId)) return;
+      const box = work.getBoundingClientRect();
+      if (!box.width) return;
+      const min = Math.max(30, Math.ceil(31800 / box.width));
+      const raw = ((ev.clientX - box.left) / box.width) * 100;
+      const next = Math.max(min, Math.min(100 - min, raw));
+      setSplit(Math.round(next * 10) / 10);
+    };
+    const up = () => {
+      handle.removeEventListener("pointermove", move);
+      handle.removeEventListener("pointerup", up);
+      handle.removeEventListener("pointercancel", up);
+      setSplit((value) => saveSplit(value));
+    };
+    handle.addEventListener("pointermove", move);
+    handle.addEventListener("pointerup", up);
+    handle.addEventListener("pointercancel", up);
+  }
 
   const taskList = (
     <TasksPanel
-      title={listTitle}
+      title={pageTitle}
       subtitle={listSubtitle}
       panel={panel}
-      tasks={tasks}
+      tasks={panel === "today" ? allTasks : tasks}
       sections={panel === "projects" ? sections : []}
       projects={projects}
       agents={agents}
       session={session}
       zone={zone}
+      day={day || clockToday}
+      today={clockToday}
+      showDayNav={panel === "today" && shownMode === "list"}
       busy={busy}
       filters={filters}
       collapsed={collapsed}
@@ -1067,9 +1296,11 @@ export function App() {
         (panel !== "projects" || project?.status !== "archived")
       }
       showSections={panel === "projects"}
-      hasMore={Boolean(tasksCursor)}
+      hasMore={panel === "today" ? false : Boolean(tasksCursor)}
+      onDay={setDay}
       onFilters={(next) => {
         setFilters(next);
+        if (panel === "today") return;
         void run(() =>
           loadViewTasks(panel, projectId, next).then(() => undefined),
         );
@@ -1097,159 +1328,325 @@ export function App() {
   );
 
   return (
-    <div className="layout">
-      <aside className="sidebar">
+    <div className={frameClass}>
+      {narrow && navOpen && (
+        <button
+          type="button"
+          className="veil"
+          aria-label="Закрыть меню"
+          onClick={() => setNavOpen(false)}
+        />
+      )}
+      <aside className="rail" ref={railRef}>
         <div className="brand">
-          <span className="mark">↗</span> Axis Vector
+          <Mark />
+          Axis Vector
+          <button
+            type="button"
+            className="ib"
+            aria-label={railCollapsed ? "Показать меню" : "Свернуть меню"}
+            onClick={toggleNav}
+          >
+            <Icon name="sidebar" />
+          </button>
         </div>
-        <div className="space">ОБЩЕЕ ПРОСТРАНСТВО</div>
+        <button type="button" className="new" id="start" onClick={focusQuick}>
+          <Icon name="plus" size={19} />
+          Добавить задачу
+          <kbd>Q</kbd>
+        </button>
         <nav aria-label="Навигация">
           <button
-            className={panel === "inbox" ? "nav active" : "nav"}
-            onClick={() => void run(() => switchPanel("inbox"))}
-          >
-            ▤　Входящие · {inboxCount}
-          </button>
-          <button
-            className={panel === "tasks" ? "nav active" : "nav"}
-            onClick={() => void run(() => switchPanel("tasks"))}
-          >
-            ☰　Все задачи
-          </button>
-          <button
+            type="button"
             className={panel === "search" ? "nav active" : "nav"}
-            onClick={() => void run(() => switchPanel("search"))}
-          >
-            ⌕　Поиск
-          </button>
-          <button
-            className={
-              panel === "projects" && !archivedView ? "nav active" : "nav"
-            }
+            aria-current={panel === "search" ? "page" : undefined}
             onClick={() => {
-              setArchivedView(false);
-              void run(() => switchPanel("projects"));
+              setFocusTarget("task-search");
+              void run(() => switchPanel("search"));
             }}
           >
-            ▤　Проекты
+            <Icon name="search" size={18} />
+            Поиск
+            <kbd>/</kbd>
           </button>
           <button
+            type="button"
+            className={todayCurrent ? "nav active" : "nav"}
+            aria-current={todayCurrent ? "page" : undefined}
+            onClick={() => void run(() => switchPanel("today"))}
+          >
+            <Icon name="sun" size={18} />
+            Сегодня
+          </button>
+          <button
+            type="button"
+            className={panel === "inbox" ? "nav active" : "nav"}
+            aria-current={panel === "inbox" ? "page" : undefined}
+            onClick={() => void run(() => switchPanel("inbox"))}
+          >
+            <Icon name="inbox" size={18} />
+            Входящие
+            {inboxCount > 0 && <span className="num">{inboxCount}</span>}
+          </button>
+          <button
+            type="button"
+            className={panel === "tasks" ? "nav active" : "nav"}
+            aria-current={panel === "tasks" ? "page" : undefined}
+            onClick={() => void run(() => switchPanel("tasks"))}
+          >
+            <Icon name="list-todo" size={18} />
+            Все задачи
+          </button>
+          <button
+            type="button"
+            className={panel === "agents" ? "nav active" : "nav"}
+            aria-current={panel === "agents" ? "page" : undefined}
+            onClick={() => void run(() => switchPanel("agents"))}
+          >
+            <Icon name="bot" size={18} />
+            Агенты
+          </button>
+          <div className="projhead">
+            <button
+              type="button"
+              className="fold"
+              aria-expanded={!projectsFolded}
+              onClick={() => setProjectsFolded((value) => !value)}
+            >
+              <Icon
+                name={projectsFolded ? "chevron-right" : "chevron-down"}
+                size={14}
+              />
+              Проекты
+            </button>
+            <button
+              type="button"
+              className="ib"
+              aria-label="Добавить проект"
+              disabled={busy}
+              onClick={() => {
+                setNavOpen(false);
+                startCreate();
+              }}
+            >
+              <Icon name="plus" />
+            </button>
+          </div>
+          {!projectsFolded && (
+            <>
+              <label className="search-label rail-search">
+                Поиск проектов
+                <input
+                  value={search}
+                  maxLength={200}
+                  placeholder="Название или цель"
+                  onChange={(event) => setSearch(event.target.value)}
+                />
+              </label>
+              {visibleProjects.length === 0 && (
+                <p className="muted rail-empty">
+                  {archivedView ? "В архиве пусто" : "Нет проектов"}
+                </p>
+              )}
+              {visibleProjects.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  className={
+                    panel === "projects" && projectId === item.id
+                      ? "nav active"
+                      : "nav"
+                  }
+                  aria-current={
+                    panel === "projects" && projectId === item.id
+                      ? "page"
+                      : undefined
+                  }
+                  title={
+                    item.name +
+                    " · " +
+                    (item.task_counts?.done ?? 0) +
+                    "/" +
+                    (item.task_counts?.total ?? 0)
+                  }
+                  onClick={() =>
+                    void run(async () => {
+                      await openProject(item.id);
+                    })
+                  }
+                >
+                  <i
+                    className="dot"
+                    style={{ background: projectColor(item.id) }}
+                  />
+                  {item.name}
+                </button>
+              ))}
+              <button
+                type="button"
+                className={archivedView ? "nav active" : "nav"}
+                onClick={() => {
+                  const next = !archivedView;
+                  setArchivedView(next);
+                  setPanel("projects");
+                  setNavOpen(false);
+                  const first = projects.find((item) =>
+                    next
+                      ? item.status === "archived"
+                      : item.status !== "archived",
+                  );
+                  if (first)
+                    void run(() => openProject(first.id).then(() => undefined));
+                  else {
+                    setProject(null);
+                    setProjectId(null);
+                    setSections([]);
+                    setTasks([]);
+                    setTasksCursor(null);
+                  }
+                }}
+              >
+                <Icon name="archive" size={18} />
+                {archivedView ? "К проектам" : "Архив проектов"}
+              </button>
+            </>
+          )}
+        </nav>
+        <div className="foot">
+          <button
+            type="button"
             className={panel === "archive" ? "nav active" : "nav"}
+            aria-current={panel === "archive" ? "page" : undefined}
             onClick={() => void run(() => switchPanel("archive"))}
           >
-            Архив задач
+            <Icon name="archive" size={18} />
+            Архив
           </button>
           <button
+            type="button"
             className={panel === "trash" ? "nav active" : "nav"}
+            aria-current={panel === "trash" ? "page" : undefined}
             onClick={() => void run(() => switchPanel("trash"))}
           >
+            <Icon name="trash" size={18} />
             Корзина
           </button>
           <button
-            className={panel === "agents" ? "nav active" : "nav"}
-            onClick={() => void run(() => switchPanel("agents"))}
-          >
-            ◈　Агенты
-          </button>
-          <button
+            type="button"
             className={panel === "settings" ? "nav active" : "nav"}
+            aria-current={panel === "settings" ? "page" : undefined}
             onClick={() => {
               setSecret("");
               setSecretFor(null);
+              setNavOpen(false);
               setPanel("settings");
             }}
           >
-            ⚙　Настройки
+            <Icon name="settings" size={18} />
+            Настройки
           </button>
-        </nav>
-        <div className="project-nav">
-          <label className="search-label">
-            Поиск проектов
-            <input
-              value={search}
-              maxLength={200}
-              placeholder="Название или цель"
-              onChange={(event) => setSearch(event.target.value)}
-            />
-          </label>
-          <button
-            className="secondary full"
-            disabled={busy}
-            onClick={startCreate}
-          >
-            Новый проект
-          </button>
-          <div className="project-list">
-            {visibleProjects.length === 0 && (
-              <p className="muted">
-                {archivedView ? "В архиве пусто" : "Нет проектов"}
-              </p>
-            )}
-            {visibleProjects.map((item) => (
-              <button
-                key={item.id}
-                className={
-                  "project-row " + (projectId === item.id ? "chosen" : "")
-                }
-                onClick={() =>
-                  void run(async () => {
-                    await openProject(item.id);
-                  })
-                }
-              >
-                <strong>{item.name}</strong>
-                <small>
-                  {item.status === "completed"
-                    ? "Завершён"
-                    : item.status === "archived"
-                      ? "Архив"
-                      : "Активен"}
-                  {" · "}
-                  {item.task_counts?.done ?? 0}/{item.task_counts?.total ?? 0}
-                </small>
-              </button>
-            ))}
-          </div>
-          <button
-            className={archivedView ? "nav active" : "nav"}
-            onClick={() => {
-              const next = !archivedView;
-              setArchivedView(next);
-              setPanel("projects");
-              const first = projects.find((item) =>
-                next ? item.status === "archived" : item.status !== "archived",
-              );
-              if (first)
-                void run(() => openProject(first.id).then(() => undefined));
-              else {
-                setProject(null);
-                setProjectId(null);
-                setSections([]);
-                setTasks([]);
-                setTasksCursor(null);
+          <div className="me">
+            <b>{initial}</b>
+            <div>
+              {session.name}
+              <small>Владелец</small>
+            </div>
+            <button
+              type="button"
+              className="link"
+              disabled={busy}
+              onClick={() =>
+                run(async () => {
+                  await mutate("/session", "DELETE");
+                  resetSession();
+                })
               }
-            }}
-          >
-            {archivedView ? "К проектам" : "Архив проектов"}
-          </button>
-        </div>
-        <div className="account">
-          {session.name}
-          <button
-            className="link"
-            disabled={busy}
-            onClick={() =>
-              run(async () => {
-                await mutate("/session", "DELETE");
-                resetSession();
-              })
-            }
-          >
-            Выйти
-          </button>
+            >
+              Выйти
+            </button>
+          </div>
         </div>
       </aside>
-      <main className="content">
+      <div className="main-col">
+        <header className="top">
+          <button
+            type="button"
+            className="ib rail-toggle"
+            aria-label="Показать меню"
+            onClick={toggleNav}
+          >
+            <Icon name="sidebar" />
+          </button>
+          <div className="top-title">
+            <h1>{pageTitle}</h1>
+            {pageHint ? <span>{pageHint}</span> : null}
+          </div>
+          <div className="tools">
+            {panel === "today" && (
+              <div className="modes" role="group" aria-label="Режим просмотра">
+                {(
+                  [
+                    ["list", "list", "Список"],
+                    ["both", "columns", "Вместе"],
+                    ["calendar", "calendar", "Календарь"],
+                  ] as const
+                )
+                  .filter((item) => !tiny || item[0] !== "both")
+                  .map(([id, icon, label]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      aria-label={label}
+                      title={label}
+                      aria-pressed={shownMode === id}
+                      onClick={() => setMode(id)}
+                    >
+                      <Icon name={icon} size={16} />
+                      <span>{label}</span>
+                    </button>
+                  ))}
+              </div>
+            )}
+            <button
+              type="button"
+              className="ib fast"
+              aria-label="Новая задача"
+              onClick={focusQuick}
+            >
+              <Icon name="plus" />
+            </button>
+            <button
+              type="button"
+              className="ib"
+              aria-label={
+                resolved === "dark"
+                  ? "Включить светлую тему"
+                  : "Включить тёмную тему"
+              }
+              title={
+                resolved === "dark"
+                  ? "Включить светлую тему"
+                  : "Включить тёмную тему"
+              }
+              onClick={() => {
+                const next = resolved === "dark" ? "light" : "dark";
+                setThemeChoice(next);
+                saveTheme(next);
+              }}
+            >
+              <Icon name={resolved === "dark" ? "sun" : "moon"} size={18} />
+            </button>
+            <button
+              type="button"
+              className="ib keytip"
+              aria-label="Горячие клавиши"
+              title="Горячие клавиши"
+              onClick={() => setKeysOpen(true)}
+            >
+              <Icon name="keyboard" />
+            </button>
+          </div>
+        </header>
         {pending && (
           <div role="alert" className="notice">
             Ответ на изменение потерян. Новые изменения временно заблокированы.
@@ -1355,9 +1752,6 @@ export function App() {
             </button>
           </div>
         )}
-        <div className="topline">
-          ОБЩЕЕ ПРОСТРАНСТВО <span> / {panelTitle}</span>
-        </div>
         {error && (
           <div role="alert" className="error banner">
             {error}{" "}
@@ -1366,237 +1760,276 @@ export function App() {
             </button>
           </div>
         )}
-        {workspace && (
-          <div className="mobile-switch">
-            <button
-              type="button"
-              className={mobilePane === "list" ? "" : "secondary"}
-              onClick={() => setMobilePane("list")}
-            >
-              Список
-            </button>
-            <button
-              type="button"
-              className={mobilePane === "calendar" ? "" : "secondary"}
-              onClick={() => setMobilePane("calendar")}
-            >
-              Календарь
-            </button>
-          </div>
-        )}
         {panel === "settings" ? (
-          <SettingsPanel
-            currentPassword={currentPassword}
-            newPassword={newPassword}
-            busy={busy}
-            onCurrent={setCurrentPassword}
-            onNew={setNewPassword}
-            onSubmit={(event) => {
-              event.preventDefault();
-              void run(async () => {
-                await mutate("/session/password", "POST", {
-                  current_password: currentPassword,
-                  new_password: newPassword,
+          <div className="content">
+            <SettingsPanel
+              currentPassword={currentPassword}
+              newPassword={newPassword}
+              busy={busy}
+              theme={themeChoice}
+              split={split}
+              onCurrent={setCurrentPassword}
+              onNew={setNewPassword}
+              onTheme={(next) => {
+                setThemeChoice(next);
+                saveTheme(next);
+              }}
+              onSplit={(next) => setSplit(saveSplit(next))}
+              onKeys={() => setKeysOpen(true)}
+              onSubmit={(event) => {
+                event.preventDefault();
+                void run(async () => {
+                  await mutate("/session/password", "POST", {
+                    current_password: currentPassword,
+                    new_password: newPassword,
+                  });
+                  setCurrentPassword("");
+                  setNewPassword("");
+                  resetSession();
                 });
-                setCurrentPassword("");
-                setNewPassword("");
-                resetSession();
-              });
-            }}
-          />
-        ) : panel === "agents" ? (
-          <AgentsPanel
-            agents={agents}
-            agent={agent}
-            settings={settings}
-            projects={projects}
-            tasks={allTasks}
-            selected={selected}
-            selectedProject={
-              (projects.some(
-                (item) =>
-                  item.id === grantProject && item.status !== "archived",
-              )
-                ? grantProject
-                : "") ||
-              projects.find((item) => item.status !== "archived")?.id ||
-              ""
-            }
-            selectedTask={
-              allTasks.some((item) => item.id === grantTask) ? grantTask : ""
-            }
-            secret={secret}
-            secretFor={secretFor}
-            newName={newName}
-            newRole={newRole}
-            busy={busy}
-            workspaceId={session.workspace_id}
-            userId={session.user_id}
-            onNewName={setNewName}
-            onNewRole={setNewRole}
-            onCreate={(event) => {
-              event.preventDefault();
-              setSecret("");
-              setSecretFor(null);
-              void run(async () => {
-                const result = await mutate("/agents", "POST", {
-                  name: newName,
-                  role: newRole,
-                });
-                setNewName("");
-                await refreshAgents();
-                setSelected(result.id as string);
-              });
-            }}
-            onSelect={(id) => {
-              setSelected(id);
-              setSecret("");
-            }}
-            onSelectProject={setGrantProject}
-            onSelectTask={setGrantTask}
-            onToggleAll={() =>
-              run(async () => {
-                if (!settings) return;
-                await mutate("/agents/access", "POST", {
-                  expected_version: settings.workspace_version,
-                  suspended: !settings.agents_suspended,
-                });
-                await refreshAgents();
-              })
-            }
-            onRole={(role) => {
-              if (
-                agent?.token_id &&
-                !window.confirm("Смена роли отзовёт текущий токен. Продолжить?")
-              )
-                return;
-              void run(() => changeAgent({ role }));
-            }}
-            onGrant={(permission, scope, id, effect) =>
-              void run(() => setGrant(permission, scope, id, effect))
-            }
-            onIssueToken={() => {
-              if (
-                agent?.token_id &&
-                !window.confirm(
-                  "Заменить токен? Прежний токен перестанет работать.",
-                )
-              )
-                return;
-              setSecret("");
-              void run(async () => {
-                if (!agent) return;
-                const result = await mutate(
-                  "/agents/" + agent.id + "/token",
-                  "POST",
-                  { expected_version: agent.version },
-                );
-                setSecret(
-                  typeof result.secret === "string" ? result.secret : "",
-                );
-                setSecretFor(
-                  typeof result.secret === "string" &&
-                    typeof result.token_id === "string"
-                    ? { agent: agent.id, token: result.token_id }
-                    : null,
-                );
-                await refreshAgents();
-                if (result.secret_already_issued)
-                  setError(
-                    "Токен был выдан ранее. Секрет больше недоступен. Выдайте новый токен.",
-                  );
-              });
-            }}
-            onRevokeToken={() =>
-              run(async () => {
-                if (!agent) return;
-                await mutate("/agents/" + agent.id + "/token", "DELETE", {
-                  expected_version: agent.version,
-                });
-                await refreshAgents();
-              })
-            }
-            onToggleAccess={() =>
-              run(async () => {
-                if (!agent) return;
-                await mutate("/agents/" + agent.id + "/access", "POST", {
-                  expected_version: agent.version,
-                  state: agent.state === "active" ? "suspended" : "active",
-                });
-                await refreshAgents();
-              })
-            }
-            onHideSecret={() => setSecret("")}
-          />
-        ) : (
-          <div className={"workspace " + mobilePane}>
-            <div className="list-pane">
-              {panel === "projects" ? (
-                <ProjectsPanel
-                  project={project}
-                  sections={sections}
-                  tasks={tasks}
-                  zone={zone}
-                  busy={busy}
-                  archivedView={archivedView}
-                  onEdit={startEdit}
-                  onContext={() => void run(openContext)}
-                  onSections={() => {
-                    setSectionName("");
-                    setEditingSection(null);
-                    setSectionsOpen(true);
-                  }}
-                  onComplete={() =>
-                    void run(async () => {
-                      if (!project) return;
-                      const fresh = await openProject(project.id);
-                      const open = tasks.filter(isOpen);
-                      setLife({ action: "complete", tasks: open });
-                      setProject(fresh);
-                    })
-                  }
-                  onReopen={() =>
-                    void run(async () => {
-                      if (!project) return;
-                      await openProject(project.id);
-                      setLife({ action: "reopen", tasks: [] });
-                    })
-                  }
-                  onArchive={() =>
-                    void run(async () => {
-                      if (!project) return;
-                      await openProject(project.id);
-                      setLife({
-                        action: "archive",
-                        tasks: tasks.filter(isOpen),
-                      });
-                    })
-                  }
-                  onRestore={() =>
-                    void run(async () => {
-                      if (!project) return;
-                      await openProject(project.id);
-                      setLife({ action: "restore", tasks: [] });
-                    })
-                  }
-                  onCreate={startCreate}
-                >
-                  {project ? taskList : null}
-                </ProjectsPanel>
-              ) : (
-                taskList
-              )}
-            </div>
-            <CalendarPane
-              day={day || todayIso(zone)}
-              zone={zone}
-              tasks={allTasks}
-              onDay={setDay}
-              onOpen={openTask}
+              }}
             />
           </div>
+        ) : panel === "agents" ? (
+          <div className="content">
+            <AgentsPanel
+              agents={agents}
+              agent={agent}
+              settings={settings}
+              projects={projects}
+              tasks={allTasks}
+              selected={selected}
+              selectedProject={
+                (projects.some(
+                  (item) =>
+                    item.id === grantProject && item.status !== "archived",
+                )
+                  ? grantProject
+                  : "") ||
+                projects.find((item) => item.status !== "archived")?.id ||
+                ""
+              }
+              selectedTask={
+                allTasks.some((item) => item.id === grantTask) ? grantTask : ""
+              }
+              secret={secret}
+              secretFor={secretFor}
+              newName={newName}
+              newRole={newRole}
+              busy={busy}
+              workspaceId={session.workspace_id}
+              userId={session.user_id}
+              onNewName={setNewName}
+              onNewRole={setNewRole}
+              onCreate={(event) => {
+                event.preventDefault();
+                setSecret("");
+                setSecretFor(null);
+                void run(async () => {
+                  const result = await mutate("/agents", "POST", {
+                    name: newName,
+                    role: newRole,
+                  });
+                  setNewName("");
+                  await refreshAgents();
+                  setSelected(result.id as string);
+                });
+              }}
+              onSelect={(id) => {
+                setSelected(id);
+                setSecret("");
+              }}
+              onSelectProject={setGrantProject}
+              onSelectTask={setGrantTask}
+              onToggleAll={() =>
+                run(async () => {
+                  if (!settings) return;
+                  await mutate("/agents/access", "POST", {
+                    expected_version: settings.workspace_version,
+                    suspended: !settings.agents_suspended,
+                  });
+                  await refreshAgents();
+                })
+              }
+              onRole={(role) => {
+                if (
+                  agent?.token_id &&
+                  !window.confirm(
+                    "Смена роли отзовёт текущий токен. Продолжить?",
+                  )
+                )
+                  return;
+                void run(() => changeAgent({ role }));
+              }}
+              onGrant={(permission, scope, id, effect) =>
+                void run(() => setGrant(permission, scope, id, effect))
+              }
+              onIssueToken={() => {
+                if (
+                  agent?.token_id &&
+                  !window.confirm(
+                    "Заменить токен? Прежний токен перестанет работать.",
+                  )
+                )
+                  return;
+                setSecret("");
+                void run(async () => {
+                  if (!agent) return;
+                  const result = await mutate(
+                    "/agents/" + agent.id + "/token",
+                    "POST",
+                    { expected_version: agent.version },
+                  );
+                  setSecret(
+                    typeof result.secret === "string" ? result.secret : "",
+                  );
+                  setSecretFor(
+                    typeof result.secret === "string" &&
+                      typeof result.token_id === "string"
+                      ? { agent: agent.id, token: result.token_id }
+                      : null,
+                  );
+                  await refreshAgents();
+                  if (result.secret_already_issued)
+                    setError(
+                      "Токен был выдан ранее. Секрет больше недоступен. Выдайте новый токен.",
+                    );
+                });
+              }}
+              onRevokeToken={() =>
+                run(async () => {
+                  if (!agent) return;
+                  await mutate("/agents/" + agent.id + "/token", "DELETE", {
+                    expected_version: agent.version,
+                  });
+                  await refreshAgents();
+                })
+              }
+              onToggleAccess={() =>
+                run(async () => {
+                  if (!agent) return;
+                  await mutate("/agents/" + agent.id + "/access", "POST", {
+                    expected_version: agent.version,
+                    state: agent.state === "active" ? "suspended" : "active",
+                  });
+                  await refreshAgents();
+                })
+              }
+              onHideSecret={() => setSecret("")}
+            />
+          </div>
+        ) : (
+          <div
+            className={
+              "work" +
+              (panel === "today" && shownMode === "both" ? " split" : "")
+            }
+            style={{ ["--ratio" as string]: split + "%" }}
+            data-mode={panel === "today" ? shownMode : "list"}
+          >
+            {(panel !== "today" || shownMode !== "calendar") && (
+              <div className="list-pane">
+                {panel === "projects" ? (
+                  <ProjectsPanel
+                    project={project}
+                    sections={sections}
+                    tasks={tasks}
+                    zone={zone}
+                    busy={busy}
+                    archivedView={archivedView}
+                    onEdit={startEdit}
+                    onContext={() => void run(openContext)}
+                    onSections={() => {
+                      setSectionName("");
+                      setEditingSection(null);
+                      setSectionsOpen(true);
+                    }}
+                    onComplete={() =>
+                      void run(async () => {
+                        if (!project) return;
+                        const fresh = await openProject(project.id);
+                        const open = tasks.filter(isOpen);
+                        setLife({ action: "complete", tasks: open });
+                        setProject(fresh);
+                      })
+                    }
+                    onReopen={() =>
+                      void run(async () => {
+                        if (!project) return;
+                        await openProject(project.id);
+                        setLife({ action: "reopen", tasks: [] });
+                      })
+                    }
+                    onArchive={() =>
+                      void run(async () => {
+                        if (!project) return;
+                        await openProject(project.id);
+                        setLife({
+                          action: "archive",
+                          tasks: tasks.filter(isOpen),
+                        });
+                      })
+                    }
+                    onRestore={() =>
+                      void run(async () => {
+                        if (!project) return;
+                        await openProject(project.id);
+                        setLife({ action: "restore", tasks: [] });
+                      })
+                    }
+                    onCreate={startCreate}
+                  >
+                    {project ? taskList : null}
+                  </ProjectsPanel>
+                ) : (
+                  taskList
+                )}
+              </div>
+            )}
+            {panel === "today" && shownMode === "both" && (
+              <button
+                type="button"
+                className="split-handle"
+                role="separator"
+                aria-orientation="vertical"
+                aria-label="Ширина списка"
+                title="Изменить ширину панелей"
+                aria-valuemin={30}
+                aria-valuemax={70}
+                aria-valuenow={Math.round(split)}
+                onPointerDown={beginSplit}
+                onDoubleClick={() => {
+                  setSplit(48);
+                  saveSplit(48);
+                }}
+                onKeyDown={(event) => {
+                  if (!["ArrowLeft", "ArrowRight", "Enter"].includes(event.key))
+                    return;
+                  event.preventDefault();
+                  const next =
+                    event.key === "Enter"
+                      ? 48
+                      : split + (event.key === "ArrowRight" ? 3 : -3);
+                  setSplit(saveSplit(Math.max(30, Math.min(70, next))));
+                }}
+              />
+            )}
+            {panel === "today" && shownMode !== "list" && (
+              <CalendarPane
+                day={day || clockToday}
+                today={clockToday}
+                zone={zone}
+                tasks={allTasks}
+                projects={projects}
+                completing={completing}
+                onDay={setDay}
+                onOpen={openTask}
+                onComplete={(task) => void run(() => completeFromList(task))}
+              />
+            )}
+          </div>
         )}
-      </main>
+      </div>
       {formOpen && formDraft && (
         <ProjectForm
           project={formOpen === "edit" ? project : null}
@@ -1873,6 +2306,30 @@ export function App() {
               Завершить только родителя
             </button>
           </div>
+        </Modal>
+      )}
+      {keysOpen && (
+        <Modal title="Быстрые действия" onClose={() => setKeysOpen(false)}>
+          <p className="keyrow">
+            Новая задача
+            <kbd>Q</kbd>
+          </p>
+          <p className="keyrow">
+            Поиск
+            <kbd>/</kbd>
+          </p>
+          <p className="keyrow">
+            Открыть задачу в фокусе
+            <kbd>Пробел</kbd>
+          </p>
+          <p className="keyrow">
+            Закрыть карточку или меню
+            <kbd>Esc</kbd>
+          </p>
+          <p className="keyrow">
+            Ширина списка на разделителе
+            <kbd>← →</kbd>
+          </p>
         </Modal>
       )}
       {editor && (

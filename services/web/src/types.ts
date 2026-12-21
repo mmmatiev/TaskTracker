@@ -245,6 +245,7 @@ export type TaskDraft = {
 };
 
 export type Panel =
+  | "today"
   | "inbox"
   | "tasks"
   | "search"
@@ -253,6 +254,8 @@ export type Panel =
   | "trash"
   | "agents"
   | "settings";
+
+export type ViewMode = "list" | "both" | "calendar";
 
 export type TaskLifecycleAction =
   | "complete"

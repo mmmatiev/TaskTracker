@@ -308,3 +308,39 @@ export function emptyFilters(): TaskFilters {
     sort: "priority",
   };
 }
+
+const PROJECT_COLORS = [
+  "#7664d9",
+  "#28988b",
+  "#de8850",
+  "#4d8acb",
+  "#c367a2",
+  "#83a144",
+];
+
+export function projectColor(id: string | null) {
+  if (!id) return "#8592aa";
+  let n = 0;
+  for (let i = 0; i < id.length; i++)
+    n = (n + id.charCodeAt(i)) % PROJECT_COLORS.length;
+  return PROJECT_COLORS[n];
+}
+
+export type DayBucket = "overdue" | "planned" | "due" | "carried" | "done";
+
+export function dayBucket(
+  task: TaskSummary,
+  day: string,
+  zone: string,
+  today: string,
+): DayBucket | null {
+  const due = dueDay(task.due, zone);
+  const plan = task.plan_date ?? "";
+  const onDay = plan === day || due === day;
+  if (isClosed(task)) return onDay ? "done" : null;
+  if (day === today && due && due < today) return "overdue";
+  if (plan === day) return "planned";
+  if (due === day) return "due";
+  if (day === today && plan && plan < today) return "carried";
+  return null;
+}

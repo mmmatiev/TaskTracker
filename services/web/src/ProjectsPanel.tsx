@@ -47,7 +47,7 @@ export function ProjectsPanel({
       <section>
         <div className="heading">
           <div>
-            <h1>{archivedView ? "Архив проектов" : "Проекты"}</h1>
+            <h2>{archivedView ? "Архив проектов" : "Проекты"}</h2>
             <p className="muted">
               Создайте проект, чтобы вести цель, разделы и инструкции.
             </p>
@@ -81,7 +81,7 @@ export function ProjectsPanel({
       <div className="heading">
         <div>
           <p className="eyebrow">ПРОЕКТ</p>
-          <h1>{project.name}</h1>
+          <h2>{project.name}</h2>
           <p className="muted">
             {statusLabel(project.status)}
             {project.due ? " · до " + formatDue(project.due, zone) : ""}

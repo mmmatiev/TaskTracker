@@ -88,7 +88,7 @@ export function AgentsPanel({
     <section>
       <div className="heading">
         <div>
-          <h1>Агенты</h1>
+          <h2>Агенты</h2>
           <p className="muted">Управляйте доступом к общему пространству</p>
         </div>
         <button

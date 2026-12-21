@@ -116,6 +116,26 @@ export function rfc3339ToLocal(at: string, timeZone: string) {
   };
 }
 
+export function formatDay(iso: string, full = false) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return iso;
+  const date = new Date(iso + "T12:00:00");
+  if (Number.isNaN(date.getTime())) return iso;
+  return date
+    .toLocaleDateString("ru-RU", {
+      weekday: full ? "short" : undefined,
+      day: "numeric",
+      month: full ? "long" : "short",
+    })
+    .replace(".", "");
+}
+
+export function shiftIso(iso: string, delta: number) {
+  const [year, month, day] = iso.split("-").map(Number);
+  if (!year || !month || !day) return iso;
+  const date = new Date(Date.UTC(year, month - 1, day + delta));
+  return date.toISOString().slice(0, 10);
+}
+
 export function formatDue(due: Due | null, fallbackZone: string) {
   if (!due) return "";
   if (due.kind === "date")

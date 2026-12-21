@@ -1,15 +1,20 @@
 import { useMemo, useState } from "react";
-import { formatDue } from "./time";
+import { Icon } from "./icons";
+import { formatDay, formatDue, shiftIso } from "./time";
 import {
   applyLocalFilters,
   buildTree,
   childProgress,
+  dayBucket,
   dueDay,
   flattenTree,
   isClosed,
   PRIORITY_LABEL,
+  projectColor,
   sortTasks,
   STATUS_LABEL,
+  todayIso,
+  type DayBucket,
   type TreeNode,
 } from "./task";
 import type {
@@ -22,9 +27,25 @@ import type {
   TaskSummary,
 } from "./types";
 
+const DAY_GROUPS: { id: DayBucket; name: string }[] = [
+  { id: "overdue", name: "Просрочено" },
+  { id: "planned", name: "План" },
+  { id: "due", name: "Срок" },
+  { id: "carried", name: "С прошлых дней" },
+  { id: "done", name: "Выполнено" },
+];
+
+function priorityClass(priority: string) {
+  if (priority === "P1") return " p1";
+  if (priority === "P2") return " p2";
+  return "";
+}
+
 function TaskRow({
   node,
   zone,
+  today,
+  projects,
   collapsed,
   completing,
   focused,
@@ -37,6 +58,8 @@ function TaskRow({
 }: {
   node: TreeNode;
   zone: string;
+  today: string;
+  projects: Project[];
   collapsed: Set<string>;
   completing: string | null;
   focused: string | null;
@@ -50,64 +73,133 @@ function TaskRow({
   const task = node.task;
   const progress = childProgress(node);
   const closed = isClosed(task);
+  const due = dueDay(task.due, zone);
+  const late = Boolean(due && due < today && !closed);
+  const project = projects.find((item) => item.id === task.project_id);
+  const priority =
+    task.priority === "P1"
+      ? "Срочно"
+      : task.priority === "P2"
+        ? "Высокий"
+        : task.priority === "P4"
+          ? "Низкий"
+          : "";
+  const bits = [
+    project?.name ?? "Входящие",
+    !closed ? priority : "",
+    !closed && task.status !== "planned"
+      ? (STATUS_LABEL[task.status] ?? task.status)
+      : "",
+    progress.total ? progress.done + "/" + progress.total : "",
+    !closed && task.due ? "Срок " + formatDue(task.due, zone) : "",
+    task.plan_date && task.plan_date !== today ? formatDay(task.plan_date) : "",
+    parentTitle ? "↳ " + parentTitle : "",
+  ].filter(Boolean);
   return (
     <div
       id={"task-row-" + task.id}
       className={
-        "task-row" +
+        "taskline" +
         (focused === task.id ? " chosen" : "") +
-        (completing === task.id ? " completing" : "") +
+        (completing === task.id ? " checking" : "") +
         (closed ? " done" : "")
       }
-      style={{ paddingLeft: 8 + node.depth * 18 }}
-      tabIndex={0}
-      onFocus={() => onFocus(task.id)}
-      onKeyDown={(event) => {
-        if (event.key === "Enter" || event.key === " ") {
-          event.preventDefault();
-          onOpen(task.id);
-        }
-      }}
+      style={{ paddingLeft: node.depth * 16 }}
     >
+      <button
+        type="button"
+        className={"tick" + priorityClass(task.priority)}
+        aria-label={
+          (task.status === "done" ? "Открыть заново" : "Завершить") +
+          " · " +
+          task.title
+        }
+        disabled={
+          !writable || task.status === "cancelled" || completing === task.id
+        }
+        onClick={() => onComplete(task)}
+      >
+        <i>{task.status === "done" ? <Icon name="check" size={13} /> : null}</i>
+      </button>
       {node.children.length > 0 ? (
         <button
           type="button"
-          className="tree-toggle"
+          className="branch"
+          aria-expanded={!collapsed.has(task.id)}
           aria-label={collapsed.has(task.id) ? "Развернуть" : "Свернуть"}
           onClick={() => onToggle(task.id)}
         >
-          {collapsed.has(task.id) ? "▸" : "▾"}
+          <Icon
+            name={collapsed.has(task.id) ? "chevron-right" : "chevron-down"}
+            size={14}
+          />
+          {node.children.length}
         </button>
-      ) : (
-        <span className="tree-toggle spacer" />
-      )}
-      <label className="task-check">
-        <input
-          type="checkbox"
-          checked={task.status === "done"}
-          disabled={!writable || task.status === "cancelled"}
-          aria-label={task.status === "done" ? "Открыть заново" : "Завершить"}
-          onChange={() => onComplete(task)}
-        />
-        <span className="check-ring" />
-      </label>
+      ) : null}
       <button
         type="button"
-        className="task-main"
+        id={"row-" + task.id}
+        className="taskname"
         onClick={() => onOpen(task.id)}
+        onFocus={() => onFocus(task.id)}
       >
-        <strong>{task.title}</strong>
+        <b>{task.title}</b>
         <small>
-          {PRIORITY_LABEL[task.priority] ?? task.priority}
-          {" · "}
-          {STATUS_LABEL[task.status] ?? task.status}
-          {task.due ? " · " + formatDue(task.due, zone) : ""}
-          {task.plan_date
-            ? " · план " + task.plan_date.split("-").reverse().join(".")
-            : ""}
-          {progress.total ? " · " + progress.done + "/" + progress.total : ""}
-          {parentTitle ? " · в «" + parentTitle + "»" : ""}
+          <i
+            className="dot"
+            style={{ background: projectColor(task.project_id) }}
+          />
+          {bits.map((bit, index) => (
+            <span
+              key={index}
+              className={late && bit.startsWith("Срок") ? "late" : ""}
+            >
+              {bit}
+            </span>
+          ))}
         </small>
+      </button>
+    </div>
+  );
+}
+
+function DayNav({
+  day,
+  today,
+  onDay,
+}: {
+  day: string;
+  today: string;
+  onDay: (day: string) => void;
+}) {
+  return (
+    <div className="daynav">
+      <button
+        type="button"
+        className="ib"
+        aria-label="Предыдущий день"
+        onClick={() => onDay(shiftIso(day, -1))}
+      >
+        <Icon name="chevron-left" />
+      </button>
+      <input
+        type="date"
+        aria-label="День списка"
+        value={day}
+        onChange={(event) => {
+          if (event.target.value) onDay(event.target.value);
+        }}
+      />
+      <button
+        type="button"
+        className="ib"
+        aria-label="Следующий день"
+        onClick={() => onDay(shiftIso(day, 1))}
+      >
+        <Icon name="chevron-right" />
+      </button>
+      <button type="button" onClick={() => onDay(today)}>
+        Сегодня
       </button>
     </div>
   );
@@ -123,6 +215,9 @@ export function TasksPanel({
   agents,
   session,
   zone,
+  day,
+  today,
+  showDayNav,
   busy,
   filters,
   collapsed,
@@ -142,6 +237,7 @@ export function TasksPanel({
   onFoldDone,
   onFocus,
   onMore,
+  onDay,
 }: {
   title: string;
   subtitle: string;
@@ -152,6 +248,9 @@ export function TasksPanel({
   agents: Agent[];
   session: Session;
   zone: string;
+  day: string;
+  today: string;
+  showDayNav?: boolean;
   busy: boolean;
   filters: TaskFilters;
   collapsed: Set<string>;
@@ -171,51 +270,45 @@ export function TasksPanel({
   onFoldDone: () => void;
   onFocus: (id: string) => void;
   onMore?: () => void;
+  onDay: (day: string) => void;
 }) {
   const [showFilters, setShowFilters] = useState(false);
   const filtered = useMemo(
-    () => applyLocalFilters(tasks, filters, zone),
-    [tasks, filters, zone],
+    () => (panel === "today" ? tasks : applyLocalFilters(tasks, filters, zone)),
+    [tasks, filters, zone, panel],
   );
-  const open = filtered.filter((task) => !isClosed(task));
-  const done = sortTasks(
-    filtered.filter((task) => isClosed(task)),
-    filters.sort,
+  const titles = useMemo(
+    () => new Map(tasks.map((task) => [task.id, task.title])),
+    [tasks],
   );
-  const titles = useMemo(() => {
-    const map = new Map(tasks.map((task) => [task.id, task.title]));
-    return map;
-  }, [tasks]);
   const treeMode =
     panel !== "search" && panel !== "archive" && panel !== "trash";
+  const todayMode = panel === "today";
 
-  function rows(list: TaskSummary[]) {
-    if (!treeMode)
-      return sortTasks(list, filters.sort).map((task) => (
-        <TaskRow
-          key={task.id}
-          node={{ task, children: [], depth: 0 }}
-          zone={zone}
-          collapsed={collapsed}
-          completing={completing}
-          focused={focused}
-          writable={writable && panel !== "trash" && panel !== "archive"}
-          parentTitle={task.parent_id ? titles.get(task.parent_id) : undefined}
-          onToggle={onToggle}
-          onOpen={onOpen}
-          onComplete={onComplete}
-          onFocus={onFocus}
-        />
-      ));
-    return flattenTree(buildTree(list, filters.sort), collapsed).map((node) => (
+  function rows(list: TaskSummary[], nested: boolean) {
+    const nodes = nested
+      ? flattenTree(buildTree(list, filters.sort), collapsed)
+      : sortTasks(list, filters.sort).map((task) => ({
+          task,
+          children: [] as TreeNode[],
+          depth: 0,
+        }));
+    return nodes.map((node) => (
       <TaskRow
         key={node.task.id}
         node={node}
         zone={zone}
+        today={today}
+        projects={projects}
         collapsed={collapsed}
         completing={completing}
         focused={focused}
-        writable={writable}
+        writable={writable && panel !== "trash" && panel !== "archive"}
+        parentTitle={
+          !nested && node.task.parent_id
+            ? titles.get(node.task.parent_id)
+            : undefined
+        }
         onToggle={onToggle}
         onOpen={onOpen}
         onComplete={onComplete}
@@ -224,7 +317,12 @@ export function TasksPanel({
     ));
   }
 
-  const groups = showSections
+  const open = filtered.filter((task) => !isClosed(task));
+  const done = sortTasks(
+    filtered.filter((task) => isClosed(task)),
+    filters.sort,
+  );
+  const sectionGroups = showSections
     ? [
         {
           id: "",
@@ -241,72 +339,100 @@ export function TasksPanel({
           items: open.filter((task) => task.section_id === section.id),
         })),
       ]
-    : [{ id: "all", name: "", items: open }];
+    : [
+        {
+          id: "all",
+          name: panel === "inbox" || panel === "tasks" ? "Задачи" : "",
+          items: open,
+        },
+      ];
+
+  const dayGroups = todayMode
+    ? DAY_GROUPS.map((group) => ({
+        ...group,
+        items: filtered.filter(
+          (task) => dayBucket(task, day, zone, today) === group.id,
+        ),
+      })).filter((group) => group.items.length > 0)
+    : [];
+
+  let sorterPlaced = false;
+  const placeholder =
+    panel === "today"
+      ? "Добавить на " + (day === today ? "сегодня" : formatDay(day) || "день")
+      : "Добавить задачу";
 
   return (
-    <section className="task-pane">
-      <div className="heading">
-        <div>
-          <p className="eyebrow">ЗАДАЧИ</p>
-          <h1>{title}</h1>
-          <p className="muted">{subtitle}</p>
-        </div>
-      </div>
+    <section className="task-pane" aria-label={title}>
+      {showDayNav && <DayNav day={day || today} today={today} onDay={onDay} />}
       {writable && (
         <form
-          className="quick-add"
+          className="rapid"
           onSubmit={(event) => {
             event.preventDefault();
             onCreate();
           }}
         >
+          <span className="ib" aria-hidden="true">
+            <Icon name="plus" />
+          </span>
           <input
             id="quick-title"
             maxLength={200}
-            placeholder="Новая задача · достаточно названия"
+            placeholder={placeholder}
+            aria-label="Быстрая запись"
+            autoComplete="off"
             value={quick}
             disabled={busy}
             onChange={(event) => onQuick(event.target.value)}
           />
-          <button disabled={busy || !quick.trim()}>Добавить</button>
+          <kbd>Enter</kbd>
         </form>
       )}
-      <div className="task-tools">
-        <label className="search-label">
-          Поиск
-          <input
-            id="task-search"
-            maxLength={200}
-            value={filters.q}
-            placeholder="Название или описание"
-            onChange={(event) =>
-              onFilters({ ...filters, q: event.target.value })
-            }
-          />
-        </label>
-        <label>
-          Сортировка
-          <select
-            value={filters.sort}
-            onChange={(event) =>
-              onFilters({ ...filters, sort: event.target.value })
-            }
+      {panel !== "today" && panel !== "archive" && panel !== "trash" && (
+        <div className="task-tools">
+          <label className="search-label">
+            Поиск
+            <input
+              id="task-search"
+              maxLength={200}
+              value={filters.q}
+              placeholder="Название или описание"
+              onChange={(event) =>
+                onFilters({ ...filters, q: event.target.value })
+              }
+            />
+          </label>
+          <label>
+            Сортировка
+            <select
+              value={filters.sort}
+              onChange={(event) =>
+                onFilters({ ...filters, sort: event.target.value })
+              }
+            >
+              <option value="priority">Приоритет</option>
+              <option value="due">Срок</option>
+              <option value="updated">Обновление</option>
+              <option value="title">Название</option>
+            </select>
+          </label>
+          <button
+            type="button"
+            className="secondary"
+            aria-expanded={showFilters}
+            onClick={() => setShowFilters((value) => !value)}
           >
-            <option value="priority">Приоритет</option>
-            <option value="due">Срок</option>
-            <option value="updated">Обновление</option>
-            <option value="title">Название</option>
-          </select>
-        </label>
-        <button
-          type="button"
-          className="secondary"
-          onClick={() => setShowFilters((value) => !value)}
-        >
-          Фильтры
-        </button>
-      </div>
-      {showFilters && (
+            Фильтры
+          </button>
+        </div>
+      )}
+      {panel === "search" && (
+        <p className="sr-only" id="search-hint">
+          {subtitle}
+        </p>
+      )}
+      {showFilters && panel !== "today" && (
         <div className="filter-grid">
           {panel !== "inbox" && panel !== "projects" && (
             <label>
@@ -396,143 +522,318 @@ export function TasksPanel({
           </label>
         </div>
       )}
-      {open.length === 0 && done.length === 0 ? (
-        <div className="empty compact">
-          <span>☰</span>
-          <h2>Задач пока нет</h2>
-          <p>Запишите дело по названию или измените фильтры.</p>
-        </div>
-      ) : (
-        groups.map((group) =>
-          showSections && group.items.length === 0 && group.id ? (
-            <div key={group.id} className="pr-section-block">
-              <div className="pr-section">{group.name} · 0</div>
+      <div className="list-scroll" id="list">
+        {todayMode ? (
+          dayGroups.length === 0 ? (
+            <div className="empty compact">
+              <Icon name="check-check" size={32} />
+              <strong>Здесь пока пусто</strong>
+              <p>Добавьте дело выше или выберите другой день.</p>
             </div>
-          ) : group.items.length === 0 && showSections && !group.id ? (
-            <div key="none" className="pr-section-block">
-              <div className="pr-section">Без раздела · 0</div>
-            </div>
-          ) : group.items.length === 0 ? null : (
-            <div key={group.id || "root"} className="pr-section-block">
-              {group.name && (
-                <div className="pr-section">
-                  {group.name} · {group.items.length}
+          ) : (
+            dayGroups.map((group) => {
+              const isDone = group.id === "done";
+              const showSorter = !isDone && !sorterPlaced;
+              if (showSorter) sorterPlaced = true;
+              return (
+                <div key={group.id}>
+                  <div
+                    className={
+                      "group" + (group.id === "overdue" ? " late" : "")
+                    }
+                  >
+                    {isDone ? (
+                      <button
+                        type="button"
+                        id="toggleDone"
+                        aria-expanded={!doneFolded}
+                        onClick={onFoldDone}
+                      >
+                        <Icon
+                          name={doneFolded ? "chevron-right" : "chevron-down"}
+                          size={16}
+                        />
+                        Выполнено <span>{group.items.length}</span>
+                      </button>
+                    ) : (
+                      <>
+                        {group.name} <span>{group.items.length}</span>
+                      </>
+                    )}
+                    {showSorter && (
+                      <button
+                        type="button"
+                        className={
+                          "ib sorter" +
+                          (filters.sort === "priority" ? " sorted" : "")
+                        }
+                        aria-label={
+                          filters.sort === "priority"
+                            ? "По порядку обновления"
+                            : "Сначала важные"
+                        }
+                        onClick={() =>
+                          onFilters({
+                            ...filters,
+                            sort:
+                              filters.sort === "priority"
+                                ? "updated"
+                                : "priority",
+                          })
+                        }
+                      >
+                        <Icon name="arrow-down-up" size={16} />
+                      </button>
+                    )}
+                  </div>
+                  {(!isDone || !doneFolded) &&
+                    rows(group.items, !isDone && treeMode)}
                 </div>
-              )}
-              {rows(group.items)}
-            </div>
-          ),
-        )
-      )}
-      {done.length > 0 && (
-        <div className="done-group">
-          <button type="button" className="secondary" onClick={onFoldDone}>
-            {doneFolded ? "Показать выполненные" : "Скрыть выполненные"} ·{" "}
-            {done.length}
-          </button>
-          {!doneFolded &&
-            done.map((task) => (
-              <TaskRow
-                key={task.id}
-                node={{ task, children: [], depth: 0 }}
-                zone={zone}
-                collapsed={collapsed}
-                completing={completing}
-                focused={focused}
-                writable={writable && panel !== "trash"}
-                onToggle={onToggle}
-                onOpen={onOpen}
-                onComplete={onComplete}
-                onFocus={onFocus}
-              />
-            ))}
-        </div>
-      )}
-      {hasMore && onMore && (
-        <div className="dialog-actions">
-          <button
-            type="button"
-            className="secondary"
-            disabled={busy}
-            onClick={onMore}
-          >
-            Показать ещё
-          </button>
-        </div>
-      )}
+              );
+            })
+          )
+        ) : open.length === 0 && done.length === 0 ? (
+          <div className="empty compact">
+            <Icon
+              name={panel === "search" ? "search" : "check-check"}
+              size={32}
+            />
+            <strong>
+              {panel === "search" ? "Ничего не найдено" : "Здесь пока пусто"}
+            </strong>
+            <p>
+              {panel === "search"
+                ? "Введите название или измените фильтры."
+                : "Запишите дело по названию или измените фильтры."}
+            </p>
+          </div>
+        ) : (
+          <>
+            {sectionGroups.map((group) =>
+              showSections && group.items.length === 0 ? (
+                <div key={group.id || "none"} className="pr-section-block">
+                  <div className="group">
+                    {group.name} <span>0</span>
+                  </div>
+                </div>
+              ) : group.items.length === 0 ? null : (
+                <div key={group.id || "root"}>
+                  {group.name && (
+                    <div className="group">
+                      {group.name} <span>{group.items.length}</span>
+                    </div>
+                  )}
+                  {rows(group.items, treeMode)}
+                </div>
+              ),
+            )}
+            {done.length > 0 && (
+              <div>
+                <div className="group">
+                  <button
+                    type="button"
+                    id="toggleDone"
+                    aria-expanded={!doneFolded}
+                    onClick={onFoldDone}
+                  >
+                    <Icon
+                      name={doneFolded ? "chevron-right" : "chevron-down"}
+                      size={16}
+                    />
+                    Выполнено <span>{done.length}</span>
+                  </button>
+                </div>
+                {!doneFolded && rows(done, false)}
+              </div>
+            )}
+          </>
+        )}
+        {hasMore && onMore && (
+          <div className="dialog-actions">
+            <button
+              type="button"
+              className="secondary"
+              disabled={busy}
+              onClick={onMore}
+            >
+              Показать ещё
+            </button>
+          </div>
+        )}
+      </div>
     </section>
+  );
+}
+
+function DayCard({
+  task,
+  zone,
+  projects,
+  completing,
+  onOpen,
+  onComplete,
+}: {
+  task: TaskSummary;
+  zone: string;
+  projects: Project[];
+  completing: string | null;
+  onOpen: (id: string) => void;
+  onComplete: (task: TaskSummary) => void;
+}) {
+  const project = projects.find((item) => item.id === task.project_id);
+  const closed = isClosed(task);
+  const due = task.due ? formatDue(task.due, zone) : "";
+  return (
+    <article
+      className={
+        "cal-event cal-kind-task" +
+        (closed ? " cal-done" : "") +
+        (completing === task.id ? " checking" : "")
+      }
+    >
+      <button
+        type="button"
+        className={"cal-check tick" + priorityClass(task.priority)}
+        aria-label={
+          (task.status === "done" ? "Открыть заново" : "Завершить") +
+          " · " +
+          task.title
+        }
+        disabled={closed && task.status === "cancelled"}
+        onClick={() => onComplete(task)}
+      >
+        <i>{task.status === "done" ? <Icon name="check" size={12} /> : null}</i>
+      </button>
+      <button
+        type="button"
+        className="cal-open"
+        onClick={() => onOpen(task.id)}
+      >
+        <strong>{task.title}</strong>
+        <span className="cal-meta">
+          <small>{project?.name ?? "Входящие"}</small>
+          {due ? <span>{due}</span> : null}
+          {!closed && task.status !== "planned" ? (
+            <span>{STATUS_LABEL[task.status] ?? task.status}</span>
+          ) : null}
+        </span>
+      </button>
+    </article>
   );
 }
 
 export function CalendarPane({
   day,
+  today,
   zone,
   tasks,
+  projects,
+  completing,
   onDay,
   onOpen,
+  onComplete,
 }: {
   day: string;
+  today: string;
   zone: string;
   tasks: TaskSummary[];
+  projects: Project[];
+  completing: string | null;
   onDay: (day: string) => void;
   onOpen: (id: string) => void;
+  onComplete: (task: TaskSummary) => void;
 }) {
-  const planned = tasks.filter((task) => task.plan_date === day);
-  const dueToday = tasks.filter((task) => dueDay(task.due, zone) === day);
-  function shift(delta: number) {
-    const date = new Date(day + "T12:00:00");
-    date.setDate(date.getDate() + delta);
-    const next = date.toISOString().slice(0, 10);
-    onDay(next);
-  }
+  const selected = day || today;
+  const overdue =
+    selected === today
+      ? tasks.filter((task) => {
+          const dueDate = dueDay(task.due, zone);
+          return Boolean(dueDate && dueDate < today && !isClosed(task));
+        })
+      : [];
+  const overdueIds = new Set(overdue.map((task) => task.id));
+  const planned = tasks.filter(
+    (task) => task.plan_date === selected && !overdueIds.has(task.id),
+  );
+  const due = tasks.filter((task) => {
+    const dueDate = dueDay(task.due, zone);
+    return (
+      dueDate === selected &&
+      task.plan_date !== selected &&
+      !overdueIds.has(task.id)
+    );
+  });
+  const blocks = [
+    { id: "overdue", name: "Просрочено", items: overdue },
+    { id: "planned", name: "План", items: planned },
+    { id: "due", name: "Срок", items: due },
+  ].filter((block) => block.items.length > 0);
   return (
-    <section className="calendar-pane">
-      <div className="heading">
-        <div>
-          <p className="eyebrow">КАЛЕНДАРЬ</p>
-          <h2>{day.split("-").reverse().join(".")}</h2>
-        </div>
-        <div className="actions">
-          <button type="button" className="secondary" onClick={() => shift(-1)}>
-            ←
-          </button>
-          <button type="button" className="secondary" onClick={() => shift(1)}>
-            →
-          </button>
-        </div>
+    <section className="cal-panel" aria-label="Календарь дня">
+      <div className="cal-bar">
+        <button
+          type="button"
+          className="cal-button"
+          aria-label="Предыдущий день"
+          onClick={() => onDay(shiftIso(selected, -1))}
+        >
+          <Icon name="chevron-left" size={16} />
+        </button>
+        <label className="cal-date">
+          {formatDay(selected, true)}
+          <input
+            type="date"
+            aria-label="Выбрать день"
+            value={selected}
+            onChange={(event) => {
+              if (event.target.value) onDay(event.target.value);
+            }}
+          />
+        </label>
+        <button
+          type="button"
+          className="cal-button"
+          aria-label="Следующий день"
+          onClick={() => onDay(shiftIso(selected, 1))}
+        >
+          <Icon name="chevron-right" size={16} />
+        </button>
+        <button
+          type="button"
+          className="cal-button cal-today"
+          onClick={() => onDay(today || todayIso(zone))}
+        >
+          Сегодня
+        </button>
       </div>
-      <p className="muted">Дела с плановой датой и сроком на выбранный день.</p>
-      <h3>План дня · {planned.length}</h3>
-      {planned.length === 0 && <p className="muted">На этот день плана нет.</p>}
-      {planned.map((task) => (
-        <button
-          key={task.id}
-          type="button"
-          className="project-row"
-          onClick={() => onOpen(task.id)}
-        >
-          <strong>{task.title}</strong>
-          <small>
-            {PRIORITY_LABEL[task.priority] ?? task.priority} ·{" "}
-            {STATUS_LABEL[task.status] ?? task.status}
-          </small>
-        </button>
-      ))}
-      <h3>Срок сегодня · {dueToday.length}</h3>
-      {dueToday.length === 0 && (
-        <p className="muted">На этот день сроков нет.</p>
-      )}
-      {dueToday.map((task) => (
-        <button
-          key={"due-" + task.id}
-          type="button"
-          className="project-row"
-          onClick={() => onOpen(task.id)}
-        >
-          <strong>{task.title}</strong>
-          <small>{task.due ? formatDue(task.due, zone) : ""}</small>
-        </button>
-      ))}
+      <div className="cal-scroll">
+        {blocks.length === 0 ? (
+          <div className="empty compact">
+            <Icon name="calendar" size={32} />
+            <strong>На этот день пусто</strong>
+            <p>Дела с плановой датой и сроком появятся здесь.</p>
+          </div>
+        ) : (
+          blocks.map((block) => (
+            <div key={block.id} className="cal-day-block">
+              <h3 className={block.id === "overdue" ? "late" : ""}>
+                {block.name} <span>{block.items.length}</span>
+              </h3>
+              {block.items.map((task) => (
+                <DayCard
+                  key={block.id + task.id}
+                  task={task}
+                  zone={zone}
+                  projects={projects}
+                  completing={completing}
+                  onOpen={onOpen}
+                  onComplete={onComplete}
+                />
+              ))}
+            </div>
+          ))
+        )}
+      </div>
     </section>
   );
 }

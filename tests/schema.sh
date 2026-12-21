@@ -34,7 +34,7 @@ printf 'CREATE DATABASE %s OWNER axis_core;\n' "$db_name" |
 created=1
 
 # The imported objects have the same owning role as the migrated objects.
-{ printf '%s\n' 'SET ROLE axis_core;'; cat "$sql_file" "$(dirname "$sql_file")/002_access.sql" "$(dirname "$sql_file")/003_projects.sql"; printf "UPDATE alembic_version SET version_num='003';\n"; } |
+{ printf '%s\n' 'SET ROLE axis_core;'; cat "$sql_file" "$(dirname "$sql_file")/002_access.sql" "$(dirname "$sql_file")/003_projects.sql" "$(dirname "$sql_file")/004_tasks.sql"; printf "UPDATE alembic_version SET version_num='004';\n"; } |
   docker compose exec -T postgres psql -X -v ON_ERROR_STOP=1 -U axis_admin -d "$db_name"
 
 for db in axis "$db_name"; do

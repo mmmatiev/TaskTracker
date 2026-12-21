@@ -17,17 +17,34 @@ MESSAGES = {
     "VERSION_CONFLICT": "Данные изменились. Обновите страницу.",
     "VALIDATION_ERROR": "Проверьте введённые данные.",
     "UNAVAILABLE": "Сервис временно недоступен.",
+    "NOT_FOUND": "Объект не найден.",
+    "FORBIDDEN": "Недостаточно прав для этого действия.",
+    "INVALID_REQUEST": "Проверьте запрос.",
+    "IDEMPOTENCY_KEY_REQUIRED": "Нужен ключ повтора команды.",
+    "IDEMPOTENCY_MISMATCH": "Повтор команды не совпадает с исходным запросом.",
+    "IDEMPOTENCY_EXPIRED": "Срок повтора команды истёк. Сверьте состояние.",
+    "INVALID_TRANSITION": "Это действие сейчас недоступно.",
+    "DEPENDENTS_OPEN": "Есть открытые подзадачи. Выберите, как завершить родителя.",
+    "CYCLE_DETECTED": "Нельзя создать цикл во вложенности задач.",
+    "INVALID_CURSOR": "Список изменился. Откройте его заново.",
+    "SECTION_IN_USE": "Раздел ещё используется будущими повторами.",
 }
 
 
-def error(status, code):
+class OpenDependents(HTTPException):
+    def __init__(self, children):
+        super().__init__(409, "DEPENDENTS_OPEN")
+        self.children = children
+
+
+def error(status, code, details=None):
     return JSONResponse(
         {
             "error": {
                 "code": code,
                 "message": MESSAGES.get(code, "Не удалось выполнить запрос."),
                 "retryable": status in (429, 503),
-                "details": {},
+                "details": details or {},
             },
             "request_id": str(request_id.get()),
         },
@@ -59,6 +76,8 @@ def install(app):
 
     @app.exception_handler(HTTPException)
     async def http_error(request, exc):
+        if isinstance(exc, OpenDependents):
+            return error(409, exc.detail, {"open_children": exc.children})
         code = {404: "NOT_FOUND", 405: "METHOD_NOT_ALLOWED"}.get(exc.status_code, exc.detail)
         return error(exc.status_code, code)
 

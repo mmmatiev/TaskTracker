@@ -3,7 +3,7 @@ import os
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import JSONResponse
 
-from axis_core import agents, http, projects, sessions
+from axis_core import agents, http, projects, sessions, tasks
 from axis_core.dependencies import status
 
 public_app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
@@ -14,6 +14,7 @@ http.install(public_app)
 public_app.include_router(sessions.router, prefix="/api/v1")
 public_app.include_router(agents.router, prefix="/api/v1")
 public_app.include_router(projects.router, prefix="/api/v1")
+public_app.include_router(tasks.router, prefix="/api/v1")
 
 
 @public_app.get("/live")

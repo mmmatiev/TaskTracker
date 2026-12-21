@@ -118,9 +118,11 @@
 
 ### Маршруты задач
 
+В 3.3 HTTP-маршруты доступны владельцу. Чтение от имени агента проверяется внутри Core, выдача через MCP и операции поручений отложены. Предпросмотр переноса возвращает DTO напрямую, без записи результата команды. Подтверждение проверяет состав и версии дерева, актуальность прав и срок предпросмотра (15 минут). В пределах одного проекта разделы потомков сохраняются. При переходе между проектами разделы потомков сбрасываются. В ответе 409 `DEPENDENTS_OPEN` открытые подзадачи находятся в `error.details.open_children`. Изменения комментариев и чек-листа возвращают `data.task_version`.
+
 | Метод и путь | Доступ | Тело / параметры | Ответ |
 |---|---|---|---|
-| `GET /tasks` | O, V/E в области | `project_id?` (UUID или `inbox`), `section_id?`, `parent_id?` (UUID или `root`), `assignee_id?`, `status?`, `q?`, `due_from?`, `due_until?`, `lifecycle:active\|archived\|trash?`, `limit?`, `cursor?` | Страница `TaskSummary`; дерево через `parent_id` |
+| `GET /tasks` | O, V/E в области | `project_id?` (UUID или `inbox`), `section_id?`, `parent_id?` (UUID или `root`), `priority?:P1…P4`, `assignee_id?`, `status?`, `q?`, `due_from?`, `due_until?`, `lifecycle:active\|archived\|trash?`, `limit?`, `cursor?` | Страница `TaskSummary`; дерево через `parent_id` |
 | `POST /tasks` | O, +create_task | `title`, `description_md?`, `project_id?\|null`, `section_id?\|null`, `parent_id?\|null`, `expected_parent_version?` (при живом родителе), `plan_date?\|null`, `available_from?\|null`, `due?\|null`, `priority?`, `links?` | `Task`, без активной попытки. По умолчанию личные входящие, создатель — ответственный, `planned`, P3 |
 | `GET /tasks/{task_id}` | O, V/E в области | `include?` | `Task` |
 | `PATCH /tasks/{task_id}` | O, E/V с конкретным правом | `expected_version`, `patch:{title?,description_md?,priority?,due?\|null,available_from?\|null,plan_date?\|null,links?}` | `Task` |

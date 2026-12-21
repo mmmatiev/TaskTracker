@@ -66,6 +66,18 @@ def record_change(conn, entity_kind, entity_id, entity_version, action="upsert")
     )
 
 
+def task_versions(operation, data):
+    method, path = operation.split(" ", 1)
+    if "task_version" in data:
+        task_id = data.get("task_id")
+        if task_id is None and "/tasks/" in path:
+            task_id = path.split("/tasks/", 1)[1].split("/", 1)[0]
+        return [dict(resource_type="task", id=task_id, version=data["task_version"])]
+    if "id" in data and "version" in data:
+        return [dict(resource_type="task", id=data["id"], version=data["version"])]
+    return []
+
+
 def project_versions(operation, data):
     method, path = operation.split(" ", 1)
     if path.endswith("/context"):
@@ -120,7 +132,9 @@ def command(conn, actor_id, request, body, execute):
     finally:
         operation_id.reset(token)
     versions = []
-    if "workspace_version" in data:
+    if isinstance(data, dict) and "_versions" in data:
+        versions = data.pop("_versions")
+    elif "workspace_version" in data:
         wid = conn.execute("SELECT id FROM workspace").fetchone()["id"]
         versions.append(
             dict(resource_type="workspace", id=str(wid), version=data["workspace_version"])
@@ -132,6 +146,8 @@ def command(conn, actor_id, request, body, execute):
             versions.append(
                 dict(resource_type="section", id=swap["id"], version=swap["expected_version"] + 1)
             )
+    elif "/api/v1/tasks" in path:
+        versions = task_versions(operation, data)
     elif "version" in data or "agent_version" in data:
         versions.append(
             dict(
@@ -151,8 +167,13 @@ def command(conn, actor_id, request, body, execute):
         safe = data.copy()
         del safe["secret"]
         saved = dict(result, data=dict(safe, secret_already_issued=True))
-    created = operation in ("POST /api/v1/agents", "POST /api/v1/projects") or (
-        operation.startswith("POST /api/v1/projects/") and operation.endswith("/sections")
+    created = (
+        operation in ("POST /api/v1/agents", "POST /api/v1/projects", "POST /api/v1/tasks")
+        or (operation.startswith("POST /api/v1/projects/") and operation.endswith("/sections"))
+        or (
+            operation.startswith("POST /api/v1/tasks/")
+            and (operation.endswith("/checklist") or operation.endswith("/comments"))
+        )
     )
     status = 201 if created else 200
     conn.execute(

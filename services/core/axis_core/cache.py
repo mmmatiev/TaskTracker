@@ -1,4 +1,4 @@
-"""Redis cache-aside for project cards and immutable context revisions."""
+"""Redis cache-aside for project cards, task cards and immutable context revisions."""
 
 from functools import lru_cache
 import json
@@ -10,6 +10,7 @@ import redis
 from axis_core.dependencies import password
 
 PROJECT_TTL = 60
+TASK_TTL = 60
 CONTEXT_TTL = 120
 POOL_SIZE = 8
 REDIS_TIMEOUT = 0.25
@@ -28,6 +29,10 @@ def project_key(workspace_id, project_id, version):
 
 def context_key(workspace_id, project_id, revision):
     return f"axis:v1:{generation()}:{workspace_id}:project:{project_id}:context:{revision}"
+
+
+def task_key(workspace_id, task_id, version):
+    return f"axis:v1:{generation()}:{workspace_id}:task:{task_id}:v{version}"
 
 
 @lru_cache(maxsize=1)

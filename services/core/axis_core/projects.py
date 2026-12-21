@@ -244,6 +244,14 @@ def project_dto(row):
     return data
 
 
+def with_task_counts(conn, actor, data):
+    from axis_core.tasks import project_task_counts
+
+    data = dict(data)
+    data["task_counts"] = project_task_counts(conn, actor, data["id"])
+    return data
+
+
 def cached_project_hit(meta):
     cached = cache.get_json(cache.project_key(meta["workspace_id"], meta["id"], meta["version"]))
     if (
@@ -344,7 +352,9 @@ def revision_meta_dto(row):
 
 def read_project(conn, actor_id, project_id):
     actor = prepare_actor(conn, actor_id, True)
-    return cached_project(conn, require_project_meta(conn, actor, project_id))
+    return with_task_counts(
+        conn, actor, cached_project(conn, require_project_meta(conn, actor, project_id))
+    )
 
 
 def read_context(conn, actor_id, project_id, version=None):
@@ -527,8 +537,10 @@ def list_projects(conn, actor_id, limit=20, cursor=None, status=None, q=None, se
         if truncated
         else None
     )
+    from axis_core.tasks import project_cards
+
     return {
-        "items": [project_dto(r) for r in rows[:limit]],
+        "items": project_cards(conn, actor, rows[:limit]),
         "next_cursor": next_cursor,
         "truncated": truncated,
         "as_of": as_of,
@@ -700,7 +712,11 @@ def create_project(request: Request, response: Response, body: dict):
             )
             record(conn, actor, "project.create", pid, "project", 1)
             db.record_change(conn, "project_context", pid, 1)
-            return project_dto(conn.execute("SELECT * FROM project WHERE id=%s", (pid,)).fetchone())
+            return with_task_counts(
+                conn,
+                prepare_actor(conn, actor, False),
+                project_dto(conn.execute("SELECT * FROM project WHERE id=%s", (pid,)).fetchone()),
+            )
 
         result = db.command(conn, actor, request, body, execute)
         response.headers["Location"] = "/api/v1/projects/" + str(result["data"]["id"])
@@ -755,7 +771,7 @@ def patch_project(project_id: str, request: Request, body: dict):
             )
             updated = conn.execute("SELECT * FROM project WHERE id=%s", (row["id"],)).fetchone()
             record(conn, actor, "project.update", row["id"], "project", updated["version"])
-            return project_dto(updated)
+            return with_task_counts(conn, prepare_actor(conn, actor, False), project_dto(updated))
 
         return db.command(conn, actor, request, body, execute)
 
@@ -796,8 +812,11 @@ def lifecycle_project(project_id: str, request: Request, body: dict):
             )
             updated = conn.execute("SELECT * FROM project WHERE id=%s", (row["id"],)).fetchone()
             record(conn, actor, "project." + action, row["id"], "project", updated["version"])
-            data = project_dto(updated)
-            data["active_tasks"] = []
+            actor_row = prepare_actor(conn, actor, False)
+            data = with_task_counts(conn, actor_row, project_dto(updated))
+            from axis_core.tasks import project_active_tasks
+
+            data["active_tasks"] = project_active_tasks(conn, actor_row, row["id"])
             return data
 
         return db.command(conn, actor, request, body, execute)
@@ -998,12 +1017,21 @@ def delete_section(project_id: str, section_id: str, request: Request, body: dic
             require_mutable(project)
             row = load_section(conn, wid, project["id"], section_id, True)
             check_version(row, body["expected_version"])
-            if body["expected_task_versions"]:
-                fail(409, "VERSION_CONFLICT")
             if target is not None:
                 dest = load_section(conn, wid, project["id"], target)
                 if dest["id"] == row["id"]:
                     fail(422, "VALIDATION_ERROR")
+            from axis_core.tasks import move_section_tasks
+
+            moved = move_section_tasks(
+                conn,
+                actor,
+                wid,
+                project["id"],
+                row["id"],
+                target,
+                body["expected_task_versions"],
+            )
             conn.execute(
                 """UPDATE project_section SET archived_at=now(), version=version+1, updated_at=now()
                    WHERE id=%s""",
@@ -1015,13 +1043,18 @@ def delete_section(project_id: str, section_id: str, request: Request, body: dic
             record(
                 conn, actor, "section.archive", row["id"], "section", updated["version"], "remove"
             )
-            return {
+            data = {
                 "id": str(row["id"]),
                 "project_id": str(project["id"]),
                 "archived": True,
-                "moved_tasks": 0,
+                "moved_tasks": moved["count"],
                 "version": updated["version"],
             }
+            data["_versions"] = [
+                dict(resource_type="section", id=str(row["id"]), version=updated["version"]),
+                *moved["versions"],
+            ]
+            return data
 
         return db.command(conn, actor, request, body, execute)
 

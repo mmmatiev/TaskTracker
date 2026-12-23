@@ -1,4 +1,4 @@
-aio-pika==9.5.5
+aio-pika==10.2.7
 aiormq==6.8.1
 alembic==1.16.2
 annotated-types==0.8.0

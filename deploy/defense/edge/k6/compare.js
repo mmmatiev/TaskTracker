@@ -18,8 +18,9 @@ export const options = {
   tlsAuth: [
     {
       domains: ["localhost"],
-      cert: open(__ENV.K6_CERT || "../../../.local/mcp/client.crt"),
-      key: open(__ENV.K6_KEY || "../../../.local/mcp/client.key"),
+      // От каталога скрипта: deploy/defense/.local. CA сервера — SSL_CERT_FILE.
+      cert: open(__ENV.K6_CERT || "../../.local/mcp/client.crt"),
+      key: open(__ENV.K6_KEY || "../../.local/mcp/client.key"),
     },
   ],
   summaryTrendStats: ["avg", "min", "med", "max", "p(95)", "count"],

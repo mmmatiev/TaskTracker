@@ -1,0 +1,189 @@
+# Stages 6–8 overlay. From deploy/: compose.yaml first, this file second.
+# Project axis-defense. Paths are ./defense/... and ./.local/... relative to deploy/.
+name: axis-defense
+
+services:
+  edge:
+    user: "0:0"
+    entrypoint: ["/bin/sh", "/opt/axis/edge-start.sh"]
+    healthcheck:
+      test: ["CMD-SHELL", "SSL_CERT_FILE=/run/axis/ca.crt wget --quiet --spider https://127.0.0.1/"]
+    depends_on:
+      haproxy:
+        condition: service_healthy
+    ports: !override
+      - "127.0.0.1:19464:443"
+    volumes: !override
+      - ./defense/edge/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./defense/edge/edge-start.sh:/opt/axis/edge-start.sh:ro
+      - ./.local/edge:/run/axis:ro
+      - caddy_data:/data
+      - caddy_config:/config
+      - caddy_admin:/run/caddy-admin
+    networks: !override
+      edge_public: {}
+      edge_web: {}
+      edge_core: {}
+      edge_mcp: {}
+      defense_clients:
+        ipv4_address: 10.214.61.3
+
+  core:
+    environment:
+      AXIS_PROFILE: defense
+      AXIS_ORIGIN: https://localhost:19464
+
+  haproxy:
+    image: haproxy:2.8-alpine
+    restart: unless-stopped
+    mem_limit: 64m
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
+    entrypoint: ["/bin/sh", "/opt/axis/haproxy-start.sh"]
+    ports:
+      - "127.0.0.1:9443:9443"
+    volumes:
+      - ./defense/edge/haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
+      - ./defense/edge/haproxy-start.sh:/opt/axis/haproxy-start.sh:ro
+      - ./.local/edge/ca.crt:/run/axis/ca.crt:ro
+      - ./.local/edge/tls.crt:/run/axis/tls.crt:ro
+      - ./.local/edge/tls.key:/run/axis/tls.key:ro
+      - ./.local/core/client-ca.crt:/run/axis/client-ca.crt:ro
+      - ./.local/mcp/client.crt:/run/axis/client.crt:ro
+      - ./.local/mcp/client.key:/run/axis/client.key:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pidof haproxy >/dev/null"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 5s
+    # edge_core and haproxy_front are internal. Docker Desktop does not publish
+    # 9443 while every network of this container is internal. edge_public is the
+    # host path and is attached only here.
+    networks:
+      - edge_public
+      - edge_core
+      - haproxy_front
+
+  waf:
+    image: python:3.12-alpine
+    restart: unless-stopped
+    user: "0:0"
+    mem_limit: 64m
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
+    entrypoint: ["python", "-u", "/opt/axis/waf.py"]
+    environment:
+      WAF_LISTEN: 0.0.0.0:8447
+      WAF_UPSTREAM_HOST: edge
+      WAF_UPSTREAM_PORT: "443"
+      WAF_CA: /run/axis/ca.crt
+      WAF_CERT: /run/axis/tls.crt
+      WAF_KEY: /run/axis/tls.key
+      WAF_SNI: edge
+      WAF_ALLOW: /opt/axis/policy/allow-ips.txt
+      WAF_DENY: /opt/axis/policy/deny-ips.txt
+      WAF_LIMIT: "10"
+      WAF_WINDOW: "60"
+      WAF_MAX_BYTES: "1048576"
+      METRICS_LISTEN: 0.0.0.0:2019
+      METRICS_SOCK: /run/caddy-admin/admin.sock
+    ports:
+      - "127.0.0.1:19465:8447"
+      - "127.0.0.1:2019:2019"
+    volumes:
+      - ./defense/edge/waf.py:/opt/axis/waf.py:ro
+      - ./defense/edge/policy:/opt/axis/policy:ro
+      - ./.local/edge/ca.crt:/run/axis/ca.crt:ro
+      - ./.local/edge/tls.crt:/run/axis/tls.crt:ro
+      - ./.local/edge/tls.key:/run/axis/tls.key:ro
+      - caddy_admin:/run/caddy-admin:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket,ssl; ctx=ssl._create_unverified_context(); raw=socket.create_connection(('127.0.0.1',8447),3); tls=ctx.wrap_socket(raw); tls.sendall(b'GET /waf/live HTTP/1.0\\r\\n\\r\\n'); data=tls.recv(128); raise SystemExit(0 if b' 200 ' in data else 1)"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+      start_period: 5s
+    depends_on:
+      edge:
+        condition: service_healthy
+    # Internal-only networks are not published on Docker Desktop. edge_public
+    # is the host path; defense_clients keeps the fixed ACL address.
+    networks:
+      edge_public: {}
+      defense_clients:
+        ipv4_address: 10.214.61.4
+
+  edge-dns:
+    image: python:3.12-alpine
+    restart: unless-stopped
+    mem_limit: 32m
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
+    entrypoint: ["python", "-u", "/opt/axis/edge_dns.py"]
+    volumes:
+      - ./defense/edge/edge_dns.py:/opt/axis/edge_dns.py:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; s=socket.create_connection(('127.0.0.1',53),2); s.close()"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 3s
+    networks:
+      haproxy_front:
+        ipv4_address: 10.214.62.53
+
+  mcp:
+    dns:
+      - 10.214.62.53
+    depends_on:
+      edge-dns:
+        condition: service_healthy
+    networks: !override
+      edge_mcp: {}
+      mcp_core: {}
+      haproxy_front: {}
+
+  acl-allow:
+    profiles: ["demo"]
+    image: caddy:2.10.2-alpine@sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d
+    entrypoint: ["sleep", "infinity"]
+    restart: "no"
+    mem_limit: 32m
+    volumes:
+      - ./.local/edge/ca.crt:/run/axis/ca.crt:ro
+    networks:
+      defense_clients:
+        ipv4_address: 10.214.61.10
+
+  acl-deny:
+    profiles: ["demo"]
+    image: caddy:2.10.2-alpine@sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d
+    entrypoint: ["sleep", "infinity"]
+    restart: "no"
+    mem_limit: 32m
+    volumes:
+      - ./.local/edge/ca.crt:/run/axis/ca.crt:ro
+    networks:
+      defense_clients:
+        ipv4_address: 10.214.61.20
+
+volumes:
+  caddy_admin:
+
+networks:
+  defense_clients:
+    internal: true
+    enable_ipv6: false
+    ipam:
+      config:
+        - subnet: 10.214.61.0/24
+  haproxy_front:
+    internal: true
+    enable_ipv6: false
+    ipam:
+      config:
+        - subnet: 10.214.62.0/24

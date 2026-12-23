@@ -10,11 +10,11 @@
     "format:check": "prettier --check src"
   },
   "dependencies": {
-    "react": "19.1.0",
+    "react": "19.3.1",
     "react-dom": "19.1.0"
   },
   "devDependencies": {
-    "@types/react": "19.1.2",
+    "@types/react": "19.3.4",
     "@types/react-dom": "19.1.2",
     "eslint": "9.39.1",
     "prettier": "3.7.4",

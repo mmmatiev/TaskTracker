@@ -6,6 +6,6 @@ COPY axis_core ./axis_core
 COPY alembic.ini .
 COPY migrations ./migrations
 USER 65534:65534
-EXPOSE 8445 8446
+EXPOSE 8445 8446 9102
 HEALTHCHECK --interval=10s --timeout=5s --retries=3 CMD python -c "import ssl,urllib.request; c=ssl.create_default_context(cafile='/run/axis/ca.crt'); urllib.request.build_opener(urllib.request.ProxyHandler({}),urllib.request.HTTPSHandler(context=c)).open('https://core:8445/live',timeout=3).close()" || exit 1
 CMD ["python", "-m", "axis_core"]

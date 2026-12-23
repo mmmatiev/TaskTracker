@@ -7,6 +7,7 @@ import logging
 import aio_pika
 
 from axis_worker.messages import expanded_message, validate_job
+from axis_worker.metrics import note_error, note_retry
 
 log = logging.getLogger("axis.worker")
 RETRY_SLOTS = {1: "15", 2: "60", 3: "300"}
@@ -62,14 +63,17 @@ async def _handle(incoming, results, retry):
         )
         await incoming.ack()
     except (ValueError, KeyError, json.JSONDecodeError, UnicodeError):
+        note_error("invalid")
         await _republish(retry, incoming, 99)
         await incoming.ack()
     except Exception:
         log.warning("series job failed")
+        note_retry("job")
         try:
             await _republish(retry, incoming, attempt)
             await incoming.ack()
         except Exception:
+            note_error("republish")
             await incoming.reject(requeue=True)
 
 
@@ -95,5 +99,6 @@ async def consume(connection):
         except asyncio.CancelledError:
             raise
         except Exception:
+            note_retry("session")
             log.warning("series consumer retry")
             await asyncio.sleep(2)

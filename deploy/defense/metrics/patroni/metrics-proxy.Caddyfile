@@ -1,0 +1,13 @@
+{
+	auto_https off
+	admin off
+}
+
+:8008 {
+	@ok {
+		method GET
+		path /metrics
+	}
+	reverse_proxy @ok 127.0.0.1:8008
+	respond 403
+}

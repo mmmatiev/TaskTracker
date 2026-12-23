@@ -1,0 +1,3 @@
+# Caddy держит admin на unix-сокете /run/caddy-admin/admin.sock.
+# GET /metrics с этого сокета отдаёт WAF на порту 2019.
+# Отдельный listener 9105 на edge не открывать: Prometheus ходит на waf:2019.

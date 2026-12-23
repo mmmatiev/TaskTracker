@@ -1,0 +1,25 @@
+# Включать последним аргументом -f только вместе с файлом, где эти сервисы уже определены.
+# Отдельный config этого файла падает: у сервисов нет image.
+services:
+  pg1:
+    networks: [observe]
+  pg2:
+    networks: [observe]
+  mq1:
+    networks: [observe]
+  mq2:
+    networks: [observe]
+  mq3:
+    networks: [observe]
+  haproxy:
+    networks: [observe]
+  postgres:
+    networks: [observe]
+  waf:
+    networks: [observe]
+  etcd1:
+    networks: [observe]
+  etcd2:
+    networks: [observe]
+  etcd3:
+    networks: [observe]

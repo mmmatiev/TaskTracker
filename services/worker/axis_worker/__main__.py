@@ -6,6 +6,7 @@ from pathlib import Path
 import aio_pika
 
 from axis_worker.consumer import consume
+from axis_worker.metrics import serve
 
 
 async def main():
@@ -29,14 +30,20 @@ async def main():
         await writer.wait_closed()
 
     server = await asyncio.start_server(health, "127.0.0.1", 8765)
+    metrics = asyncio.create_task(serve())
     worker = asyncio.create_task(consume(connection))
     try:
         async with server:
             await server.serve_forever()
     finally:
+        metrics.cancel()
         worker.cancel()
         try:
             await worker
+        except (asyncio.CancelledError, Exception):
+            pass
+        try:
+            await metrics
         except (asyncio.CancelledError, Exception):
             pass
         await connection.close()

@@ -1,0 +1,9 @@
+apiVersion: 1
+providers:
+  - name: axis
+    folder: Axis Vector
+    type: file
+    disableDeletion: true
+    updateIntervalSeconds: 30
+    options:
+      path: /etc/grafana/dashboards

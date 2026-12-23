@@ -1,0 +1,13 @@
+groups:
+  - name: axis-stage9
+    rules:
+      - record: axis:api_p95_seconds
+        expr: histogram_quantile(0.95, sum by (le, route) (rate(axis_http_request_duration_seconds_bucket[5m])))
+      - record: axis:replica_lag_seconds
+        expr: pg_stat_replication_replay_lag
+      - record: axis:dlq_messages
+        expr: rabbitmq_queue_messages{queue=~"jobs.dlq|results.dlq"}
+      - record: axis:backup_age_seconds
+        expr: axis_backup_age_seconds
+      - record: axis:outbox_oldest_unsent_seconds
+        expr: axis_outbox_oldest_unsent_seconds

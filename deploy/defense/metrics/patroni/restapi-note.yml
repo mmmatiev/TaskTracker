@@ -1,0 +1,4 @@
+# Patroni совмещает /metrics и методы управления на порту 8008.
+# Слушать REST только на loopback узла. В сеть observe отдать прокси из metrics-proxy.Caddyfile.
+restapi:
+  listen: 127.0.0.1:8008

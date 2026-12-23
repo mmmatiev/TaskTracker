@@ -1,0 +1,4 @@
+# Добавить к аргументам etcd1, etcd2 и etcd3.
+# Клиентский 2379 и межузловой 2380 для Prometheus не открывать.
+--listen-metrics-urls=http://0.0.0.0:2381
+--metrics=basic

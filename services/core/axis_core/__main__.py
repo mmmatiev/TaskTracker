@@ -4,6 +4,7 @@ import ssl
 import uvicorn
 
 from axis_core.app import internal_app, public_app
+from axis_core.metrics import serve
 
 
 async def main():
@@ -23,14 +24,17 @@ async def main():
             **common,
         )
     )
-    # A failure or shutdown of either listener terminates the whole process.
+    # A failure or shutdown of any listener terminates the whole process.
     tasks = [asyncio.create_task(server.serve()) for server in (public, internal)]
+    metrics = asyncio.create_task(serve())
+    tasks.append(metrics)
     try:
         done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
         for task in done:
             task.result()
     finally:
         public.should_exit = internal.should_exit = True
+        metrics.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
 
 

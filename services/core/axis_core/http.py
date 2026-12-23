@@ -1,5 +1,6 @@
 """Public HTTP response contract. Never echo input values or database exceptions."""
 
+import time
 from uuid import uuid4
 
 import psycopg
@@ -8,6 +9,7 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException
 
 from axis_core.db import request_id
+from axis_core.metrics import note_acceptance_conflict, observe_http
 
 MESSAGES = {
     "UNAUTHENTICATED": "Неверный логин или пароль.",
@@ -41,6 +43,8 @@ class OpenDependents(HTTPException):
 
 
 def error(status, code, details=None):
+    if code == "VERSION_CONFLICT":
+        note_acceptance_conflict()
     return JSONResponse(
         {
             "error": {
@@ -60,6 +64,8 @@ def install(app):
     async def headers(request, call_next):
         rid = uuid4()
         token = request_id.set(rid)
+        started = time.perf_counter()
+        response = None
         try:
             if (
                 request.method in ("POST", "PATCH", "PUT", "DELETE")
@@ -75,6 +81,7 @@ def install(app):
             response.headers["Cache-Control"] = "no-store"
             return response
         finally:
+            observe_http(request, response, time.perf_counter() - started)
             request_id.reset(token)
 
     @app.exception_handler(HTTPException)

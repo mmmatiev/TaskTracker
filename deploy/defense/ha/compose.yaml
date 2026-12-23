@@ -133,6 +133,7 @@ services:
       - ./defense/ha/postgres/render_patroni.py:/opt/axis/render_patroni.py:ro
       - ./defense/ha/postgres/post_init.sh:/opt/axis/post_init.sh:ro
       - ./defense/ha/postgres/admit.py:/opt/axis/admit.py:ro
+      - ./defense/.local/metrics/pg.password:/run/axis-metrics/pg.password:ro
       - pg1_data:/var/lib/postgresql/data
       - pg_backup:/backup
       - pg_admit:/admit
@@ -162,6 +163,7 @@ services:
       - ./defense/ha/postgres/render_patroni.py:/opt/axis/render_patroni.py:ro
       - ./defense/ha/postgres/post_init.sh:/opt/axis/post_init.sh:ro
       - ./defense/ha/postgres/admit.py:/opt/axis/admit.py:ro
+      - ./defense/.local/metrics/pg.password:/run/axis-metrics/pg.password:ro
       - pg2_data:/var/lib/postgresql/data
       - pg_backup:/backup
       - pg_admit:/admit

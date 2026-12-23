@@ -1,0 +1,145 @@
+# Этап 9. Наложение на deploy/compose.yaml. Запуск только из каталога deploy.
+# Проект axis-defense. Daily этот файл не подключает.
+# Новые порты хоста — только loopback. Метрики наружу не публикуются.
+name: axis-defense
+
+# wire.yaml сюда не include: include не заменяет последний -f defense/wire.yaml.
+
+x-metrics: &metrics
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options: {max-size: '10m', max-file: '3'}
+
+services:
+  prometheus:
+    <<: *metrics
+    image: prom/prometheus:v2.55.1
+    mem_limit: 256m
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=7d
+      - --web.listen-address=:9090
+    ports: ['127.0.0.1:9090:9090']
+    volumes:
+      - ./defense/metrics/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./defense/metrics/prometheus/rules.yml:/etc/prometheus/rules.yml:ro
+      - prometheus_data:/prometheus
+    networks: [observe]
+    healthcheck:
+      test: ['CMD', 'wget', '-q', '-O', '/dev/null', 'http://127.0.0.1:9090/-/ready']
+      interval: 15s
+      timeout: 5s
+      retries: 8
+      start_period: 15s
+
+  grafana:
+    <<: *metrics
+    image: grafana/grafana:11.4.0
+    mem_limit: 192m
+    ports: ['127.0.0.1:3000:3000']
+    environment:
+      GF_SERVER_HTTP_ADDR: 0.0.0.0
+      GF_SERVER_ROOT_URL: http://127.0.0.1:3000
+      GF_SECURITY_ADMIN_USER: axis
+      # Фиктивное значение только для config. up/full подставляют свой файл Grafana.
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-fixture-not-a-secret}
+      GF_USERS_ALLOW_SIGN_UP: 'false'
+      GF_AUTH_ANONYMOUS_ENABLED: 'false'
+      GF_ANALYTICS_REPORTING_ENABLED: 'false'
+      GF_ANALYTICS_CHECK_FOR_UPDATES: 'false'
+      GF_NEWS_NEWS_FEED_ENABLED: 'false'
+      GF_METRICS_ENABLED: 'true'
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./defense/metrics/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./defense/metrics/grafana/dashboards:/etc/grafana/dashboards:ro
+    networks: [observe]
+    depends_on:
+      prometheus: {condition: service_started}
+
+  node-exporter:
+    <<: *metrics
+    image: prom/node-exporter:v1.8.2
+    mem_limit: 48m
+    command:
+      - --web.listen-address=:9100
+      - --collector.textfile.directory=/textfile
+    volumes:
+      - ./defense/metrics/textfile:/textfile:ro
+    networks: [observe]
+
+  postgres-exporter:
+    <<: *metrics
+    image: prometheuscommunity/postgres-exporter:v0.16.0
+    mem_limit: 48m
+    environment:
+      DATA_SOURCE_URI: postgres:5432/axis?sslmode=require
+      DATA_SOURCE_USER: axis_metrics
+      DATA_SOURCE_PASS: ${AXIS_METRICS_PG_PASSWORD:-fixture-not-a-secret}
+    command: ['--no-collector.stat_statements']
+    networks: [observe, core_db]
+
+  postgres-exporter-pg1:
+    <<: *metrics
+    image: prometheuscommunity/postgres-exporter:v0.16.0
+    mem_limit: 48m
+    environment:
+      DATA_SOURCE_URI: pg1:5432/axis?sslmode=require
+      DATA_SOURCE_USER: axis_metrics
+      DATA_SOURCE_PASS: ${AXIS_METRICS_PG_PASSWORD:-fixture-not-a-secret}
+    command: ['--no-collector.stat_statements']
+    networks: [observe, pg_cluster]
+
+  postgres-exporter-pg2:
+    <<: *metrics
+    image: prometheuscommunity/postgres-exporter:v0.16.0
+    mem_limit: 48m
+    environment:
+      DATA_SOURCE_URI: pg2:5432/axis?sslmode=require
+      DATA_SOURCE_USER: axis_metrics
+      DATA_SOURCE_PASS: ${AXIS_METRICS_PG_PASSWORD:-fixture-not-a-secret}
+    command: ['--no-collector.stat_statements']
+    networks: [observe, pg_cluster]
+
+  redis-exporter:
+    <<: *metrics
+    image: oliver006/redis_exporter:v1.67.0
+    mem_limit: 48m
+    environment:
+      REDIS_PASSWORD: ${AXIS_METRICS_REDIS_PASSWORD:-fixture-not-a-secret}
+    command:
+      - --redis.addr=rediss://redis:6379
+      - --tls-ca-cert-file=/run/axis/ca.crt
+      - --web.listen-address=:9121
+    volumes:
+      - ./defense/.local/redis/ca.crt:/run/axis/ca.crt:ro
+    networks: [observe, core_redis]
+
+  core:
+    networks: [observe]
+  worker:
+    networks: [observe]
+  web:
+    networks: [observe]
+  # Сервис rabbitmq в полном стенде — HAProxy. Entrypoint и тома не заменяем:
+  # плагин prometheus включают mq1..mq3 в своём start.sh.
+  postgres:
+    networks:
+      observe: {}
+  waf:
+    networks:
+      observe: {}
+
+volumes:
+  prometheus_data:
+  grafana_data:
+
+networks:
+  observe:
+    internal: true
+    enable_ipv6: false
+  pg_cluster:
+    internal: true
+    enable_ipv6: false

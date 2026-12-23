@@ -1,0 +1,3 @@
+# Пример входа для firewall.py. Файл не читается node_exporter: суффикс не .prom.
+F14 accept 0
+F21 deny 0

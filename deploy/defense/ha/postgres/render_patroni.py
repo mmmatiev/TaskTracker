@@ -84,6 +84,8 @@ postgresql:
     - hostssl all axis_admin ::/0 scram-sha-256
     - hostssl axis axis_core 0.0.0.0/0 scram-sha-256
     - hostssl axis axis_core ::/0 scram-sha-256
+    - hostssl axis axis_metrics 0.0.0.0/0 scram-sha-256
+    - hostssl axis axis_metrics ::/0 scram-sha-256
     - local all all reject
     - host all all 0.0.0.0/0 reject
     - host all all ::/0 reject

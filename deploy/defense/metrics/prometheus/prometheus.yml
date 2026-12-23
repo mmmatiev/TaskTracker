@@ -1,0 +1,113 @@
+global:
+  scrape_interval: 15s
+  scrape_timeout: 8s
+  external_labels:
+    stand: axis-defense
+    profile: isolated
+
+rule_files:
+  - /etc/prometheus/rules.yml
+
+scrape_configs:
+  - job_name: prometheus
+    static_configs:
+      - targets: ['localhost:9090']
+        labels: {node: d, component: prometheus}
+
+  - job_name: grafana
+    static_configs:
+      - targets: ['grafana:3000']
+        labels: {node: d, component: grafana}
+
+  - job_name: node
+    static_configs:
+      - targets: ['node-exporter:9100']
+        labels: {node: host, component: linux}
+
+  - job_name: postgres
+    static_configs:
+      - targets: ['postgres-exporter:9187']
+        labels: {node: daily, instance_name: postgres, component: postgres}
+      - targets: ['postgres-exporter-pg1:9187']
+        labels: {node: a, instance_name: pg1, component: postgres}
+      - targets: ['postgres-exporter-pg2:9187']
+        labels: {node: b, instance_name: pg2, component: postgres}
+
+  - job_name: redis
+    static_configs:
+      - targets: ['redis-exporter:9121']
+        labels: {node: c, component: redis}
+
+  - job_name: rabbitmq
+    static_configs:
+      - targets: ['mq1:15692']
+        labels: {node: a, instance_name: mq1, component: rabbitmq}
+      - targets: ['mq2:15692']
+        labels: {node: b, instance_name: mq2, component: rabbitmq}
+      - targets: ['mq3:15692']
+        labels: {node: c, instance_name: mq3, component: rabbitmq}
+
+  - job_name: haproxy
+    metrics_path: /metrics
+    static_configs:
+      - targets: ['haproxy:8404']
+        labels: {node: c, component: haproxy}
+
+  - job_name: dbproxy
+    metrics_path: /metrics
+    static_configs:
+      - targets: ['postgres:8404']
+        labels: {node: db, instance_name: dbproxy, component: haproxy}
+
+  - job_name: caddy
+    metrics_path: /metrics
+    static_configs:
+      - targets: ['waf:2019']
+        labels: {node: c, component: caddy}
+
+  - job_name: core
+    metrics_path: /metrics
+    dns_sd_configs:
+      - names: ['core']
+        type: A
+        port: 9102
+        refresh_interval: 15s
+    relabel_configs:
+      - target_label: component
+        replacement: core
+
+  - job_name: worker
+    metrics_path: /metrics
+    static_configs:
+      - targets: ['worker:9104']
+        labels: {node: c, component: worker}
+
+  - job_name: web
+    metrics_path: /metrics
+    static_configs:
+      - targets: ['web:9101']
+        labels: {node: c, component: web}
+
+  - job_name: mcp
+    metrics_path: /metrics
+    static_configs:
+      - targets: ['mcp:9103']
+        labels: {node: c, component: mcp}
+
+  - job_name: patroni
+    metrics_path: /metrics
+    static_configs:
+      - targets: ['pg1:8008']
+        labels: {node: a, instance_name: pg1, component: patroni}
+      - targets: ['pg2:8008']
+        labels: {node: b, instance_name: pg2, component: patroni}
+
+  - job_name: etcd
+    metrics_path: /metrics
+    static_configs:
+      - targets: ['etcd1:2381']
+        labels: {node: a, component: etcd}
+      - targets: ['etcd2:2381']
+        labels: {node: b, component: etcd}
+      - targets: ['etcd3:2381']
+        labels: {node: c, component: etcd}

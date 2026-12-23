@@ -1,0 +1,4 @@
+.local/
+__pycache__/
+inbox/*/*.jsonl
+inbox/D/watcher-sent.jsonl

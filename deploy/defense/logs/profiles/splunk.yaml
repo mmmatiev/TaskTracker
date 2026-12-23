@@ -1,0 +1,20 @@
+# Альтернативный профиль Splunk. Каталог не принимает лицензию и не задаёт
+# SPLUNK_START_ARGS. Образ завершится, пока оператор сам не передаст принятие
+# лицензии в окружении процесса. Web 8000 и HEC 8088 на хост не публикуются.
+# Вход оператора — logs-proxy, 127.0.0.1:18000.
+
+services:
+  logs-splunk:
+    image: splunk/splunk:9.4
+    restart: unless-stopped
+    mem_limit: 3072m
+    hostname: logs-splunk
+    environment:
+      SPLUNK_PASSWORD: ${SPLUNK_PASSWORD:?local splunk password}
+      SPLUNK_HEC_TOKEN: ${SPLUNK_HEC_TOKEN:?local hec token}
+      # Пусто, пока оператор сам не задаст SPLUNK_START_ARGS=--accept-license.
+      SPLUNK_START_ARGS: ${SPLUNK_START_ARGS:-}
+    networks: [defense_logs]
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}

@@ -1,0 +1,85 @@
+# Альтернативный профиль ELK. Basic-лицензия Elasticsearch, без trial.
+# HTTPS 9200 и вход Logstash 8448 только в сети defense_logs.
+# Kibana снаружи не публикуется: logs-proxy 127.0.0.1:15601.
+
+services:
+  logs-elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.17.0
+    restart: unless-stopped
+    mem_limit: 1536m
+    hostname: logs-elasticsearch
+    user: "0:0"
+    entrypoint: ["/bin/bash", "/usr/local/bin/axis-es-entry.sh"]
+    environment:
+      discovery.type: single-node
+      cluster.name: axis-defense
+      ES_JAVA_OPTS: -Xms512m -Xmx512m
+      ELASTIC_PASSWORD: ${ELASTIC_PASSWORD:?local elastic password}
+      bootstrap.memory_lock: "false"
+      xpack.security.enabled: "true"
+      xpack.security.http.ssl.enabled: "true"
+      xpack.security.http.ssl.certificate: /usr/share/elasticsearch/config/certs/elasticsearch.crt
+      xpack.security.http.ssl.key: /usr/share/elasticsearch/config/certs/elasticsearch.key
+      xpack.security.http.ssl.certificate_authorities: /usr/share/elasticsearch/config/certs/ca.crt
+      xpack.security.transport.ssl.enabled: "true"
+      xpack.security.transport.ssl.certificate: /usr/share/elasticsearch/config/certs/elasticsearch.crt
+      xpack.security.transport.ssl.key: /usr/share/elasticsearch/config/certs/elasticsearch.key
+      xpack.security.transport.ssl.certificate_authorities: /usr/share/elasticsearch/config/certs/ca.crt
+      xpack.security.transport.ssl.verification_mode: certificate
+      xpack.license.self_generated.type: basic
+    volumes:
+      - logs_elastic:/usr/share/elasticsearch/data
+      - ./defense/logs/.local/certs:/certs-src:ro
+      - ./defense/logs/elk/es-entry.sh:/usr/local/bin/axis-es-entry.sh:ro
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
+    networks: [defense_logs]
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
+
+  logs-logstash:
+    image: docker.elastic.co/logstash/logstash:8.17.0
+    restart: unless-stopped
+    mem_limit: 1024m
+    hostname: logs-logstash
+    environment:
+      ELASTIC_PASSWORD: ${ELASTIC_PASSWORD:?local elastic password}
+      LS_JAVA_OPTS: -Xms256m -Xmx256m
+    volumes:
+      - ./defense/logs/elk/logstash.conf:/usr/share/logstash/pipeline/logstash.conf:ro
+      - ./defense/logs/.local/certs:/certs:ro
+    depends_on:
+      logs-elasticsearch:
+        condition: service_started
+    networks: [defense_logs]
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
+
+  logs-kibana:
+    image: docker.elastic.co/kibana/kibana:8.17.0
+    restart: unless-stopped
+    mem_limit: 1024m
+    hostname: logs-kibana
+    environment:
+      ELASTICSEARCH_HOSTS: https://logs-elasticsearch:9200
+      ELASTICSEARCH_USERNAME: elastic
+      ELASTICSEARCH_PASSWORD: ${ELASTIC_PASSWORD:?local elastic password}
+      ELASTICSEARCH_SSL_CERTIFICATEAUTHORITIES: /certs/ca.crt
+      SERVER_HOST: 0.0.0.0
+      SERVER_PUBLICBASEURL: https://127.0.0.1:15601/
+    volumes:
+      - ./defense/logs/.local/certs:/certs:ro
+    depends_on:
+      logs-elasticsearch:
+        condition: service_started
+    networks: [defense_logs]
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
+
+volumes:
+  logs_elastic:

@@ -1,0 +1,127 @@
+# Наложение журналов Defense. Подключать из каталога deploy к проекту axis-defense.
+# Не подключать к проекту Daily (имя axis). Новые порты только на loopback.
+# Метрики 2020 и 9833 остаются внутри сети defense_logs и на хост не публикуются.
+name: axis-defense
+
+services:
+  fluent-bit:
+    image: fluent/fluent-bit:3.2
+    restart: unless-stopped
+    mem_limit: 128m
+    command: ["-c", "/fluent-bit/etc/fluent-bit.conf"]
+    environment:
+      AXIS_LOG_PROFILE: ${AXIS_LOG_PROFILE:-graylog}
+      SPLUNK_HEC_TOKEN: ${SPLUNK_HEC_TOKEN:-}
+    volumes:
+      - ./defense/logs/fluent-bit/fluent-bit.conf:/fluent-bit/etc/fluent-bit.conf:ro
+      - ./defense/logs/fluent-bit/parsers.conf:/fluent-bit/etc/parsers.conf:ro
+      - ./defense/logs/fluent-bit/redact.lua:/fluent-bit/etc/redact.lua:ro
+      - ./defense/logs/fluent-bit/keys.txt:/fluent-bit/etc/keys.txt:ro
+      - ./defense/logs/fluent-bit/outputs/${AXIS_LOG_PROFILE:-graylog}.conf:/fluent-bit/etc/output.conf:ro
+      - ./defense/logs/.local/certs:/certs:ro
+      - ./defense/logs/inbox:/inbox
+      - ${AXIS_DOCKER_LOG_DIR:-./defense/logs/inbox/docker}:/var/log/docker:ro
+      - ${AXIS_HOST_LOG_DIR:-./defense/logs/inbox/host}:/host-log:ro
+      - logs_collected:/collected
+      - logs_fb_state:/var/lib/fluent-bit
+    networks: [defense_logs]
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
+
+  alert-receiver:
+    image: python:3.12-alpine
+    restart: unless-stopped
+    mem_limit: 64m
+    command: ["python", "/opt/axis/receiver.py"]
+    environment:
+      AXIS_ALERT_HOST: 0.0.0.0
+      AXIS_ALERT_PORT: "9444"
+      AXIS_ALERT_CERT: /certs/receiver.crt
+      AXIS_ALERT_KEY: /certs/receiver.key
+      AXIS_ALERT_STORE: /data/received.jsonl
+    volumes:
+      - ./defense/logs/alert/receiver.py:/opt/axis/receiver.py:ro
+      - ./defense/logs/alert/redact.py:/opt/axis/redact.py:ro
+      - ./defense/logs/fluent-bit/keys.txt:/opt/axis/keys.txt:ro
+      - ./defense/logs/.local/certs:/certs:ro
+      - logs_alerts:/data
+    ports:
+      - "127.0.0.1:9444:9444"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import ssl,urllib.request; c=ssl._create_unverified_context(); urllib.request.urlopen('https://127.0.0.1:9444/health', context=c, timeout=3).read()",
+        ]
+      interval: 10s
+      timeout: 4s
+      retries: 6
+      start_period: 5s
+    networks: [defense_logs]
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
+
+  alert-watcher:
+    image: python:3.12-alpine
+    restart: unless-stopped
+    mem_limit: 64m
+    command:
+      [
+        "python",
+        "/opt/axis/watcher.py",
+        "--inbox",
+        "/inbox",
+        "--state",
+        "/inbox/D/watcher-sent.jsonl",
+        "--url",
+        "https://alert-receiver:9444/notify",
+        "--ca",
+        "/certs/ca.crt",
+      ]
+    environment:
+      AXIS_ALERT_WINDOW: ${AXIS_ALERT_WINDOW:-120}
+      AXIS_AUTH_WINDOW: ${AXIS_AUTH_WINDOW:-60}
+      AXIS_AUTH_THRESHOLD: ${AXIS_AUTH_THRESHOLD:-5}
+    volumes:
+      - ./defense/logs/alert/watcher.py:/opt/axis/watcher.py:ro
+      - ./defense/logs/alert/redact.py:/opt/axis/redact.py:ro
+      - ./defense/logs/fluent-bit/keys.txt:/opt/axis/keys.txt:ro
+      - ./defense/logs/.local/certs:/certs:ro
+      - ./defense/logs/inbox:/inbox
+    depends_on:
+      alert-receiver:
+        condition: service_started
+    networks: [defense_logs]
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
+
+  logs-proxy:
+    image: caddy:2.10.2-alpine@sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d
+    restart: unless-stopped
+    mem_limit: 64m
+    ports:
+      - "127.0.0.1:19000:19000"
+      - "127.0.0.1:18000:18000"
+      - "127.0.0.1:15601:15601"
+    volumes:
+      - ./defense/logs/proxy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./defense/logs/.local/certs:/certs:ro
+    networks: [defense_logs]
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
+
+networks:
+  defense_logs:
+    internal: true
+    enable_ipv6: false
+
+volumes:
+  logs_collected:
+  logs_fb_state:
+  logs_alerts:

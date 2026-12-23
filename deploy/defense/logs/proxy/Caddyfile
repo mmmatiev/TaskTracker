@@ -1,0 +1,25 @@
+{
+	admin off
+	persist_config off
+	auto_https off
+}
+
+https://127.0.0.1:19000 {
+	tls /certs/proxy.crt /certs/proxy.key
+	reverse_proxy logs-graylog:9000
+}
+
+https://127.0.0.1:18000 {
+	tls /certs/proxy.crt /certs/proxy.key
+	reverse_proxy https://logs-splunk:8000 {
+		transport http {
+			tls_insecure_skip_verify
+			tls_server_name logs-splunk
+		}
+	}
+}
+
+https://127.0.0.1:15601 {
+	tls /certs/proxy.crt /certs/proxy.key
+	reverse_proxy logs-kibana:5601
+}

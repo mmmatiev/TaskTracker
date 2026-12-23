@@ -1,0 +1,15 @@
+password
+passwd
+secret
+token
+authorization
+cookie
+set-cookie
+api_key
+apikey
+private_key
+credential
+csrf
+session
+hec
+bearer

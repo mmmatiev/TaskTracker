@@ -1,0 +1,89 @@
+# Основной профиль журналов. Внутри сети D: MongoDB 27017, Data Node 8999/9200,
+# GELF TCP/TLS 12201, интерфейс Graylog 9000. На хост эти порты не публикуются.
+# Вход оператора — только logs-proxy, 127.0.0.1:19000.
+
+services:
+  logs-mongodb:
+    image: mongo:7.0
+    restart: unless-stopped
+    mem_limit: 512m
+    networks: [defense_logs]
+    volumes:
+      - logs_mongo:/data/db
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
+
+  logs-datanode:
+    image: graylog/graylog-datanode:6.1
+    restart: unless-stopped
+    mem_limit: 1536m
+    hostname: logs-datanode
+    environment:
+      GRAYLOG_DATANODE_PASSWORD_SECRET: ${GRAYLOG_PASSWORD_SECRET:?local graylog password secret}
+      GRAYLOG_DATANODE_MONGODB_URI: mongodb://logs-mongodb:27017/graylog
+      GRAYLOG_DATANODE_NODE_ID_FILE: /var/lib/graylog-datanode/node-id
+    volumes:
+      - logs_datanode:/var/lib/graylog-datanode
+    depends_on:
+      logs-mongodb:
+        condition: service_started
+    networks: [defense_logs]
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
+
+  logs-graylog:
+    image: graylog/graylog:6.1
+    restart: unless-stopped
+    mem_limit: 1536m
+    hostname: logs-graylog
+    environment:
+      GRAYLOG_PASSWORD_SECRET: ${GRAYLOG_PASSWORD_SECRET:?local graylog password secret}
+      GRAYLOG_ROOT_PASSWORD_SHA2: ${GRAYLOG_ROOT_PASSWORD_SHA2:?local graylog root hash}
+      GRAYLOG_ROOT_USERNAME: admin
+      GRAYLOG_HTTP_BIND_ADDRESS: 0.0.0.0:9000
+      GRAYLOG_HTTP_EXTERNAL_URI: https://127.0.0.1:19000/
+      GRAYLOG_HTTP_ENABLE_TLS: "false"
+      GRAYLOG_MONGODB_URI: mongodb://logs-mongodb:27017/graylog
+      GRAYLOG_NODE_ID_FILE: /usr/share/graylog/data/data/node-id
+      GRAYLOG_SERVER_JAVA_OPTS: -Xms512m -Xmx512m
+      GRAYLOG_PROMETHEUS_EXPORTER_ENABLED: "true"
+      GRAYLOG_PROMETHEUS_EXPORTER_BIND_ADDRESS: 0.0.0.0:9833
+    volumes:
+      - logs_graylog:/usr/share/graylog/data
+      - ./defense/logs/.local/certs:/etc/graylog/tls:ro
+    depends_on:
+      logs-mongodb:
+        condition: service_started
+      logs-datanode:
+        condition: service_started
+    networks: [defense_logs]
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
+
+  logs-bootstrap:
+    image: python:3.12-alpine
+    restart: on-failure
+    mem_limit: 64m
+    command: ["python", "/opt/axis/bootstrap.py"]
+    environment:
+      GRAYLOG_URL: http://logs-graylog:9000
+      GRAYLOG_ROOT_PASSWORD_FILE: /run/axis/graylog.password
+      GRAYLOG_ROOT_USER: admin
+    volumes:
+      - ./defense/logs/graylog/bootstrap.py:/opt/axis/bootstrap.py:ro
+      - ./defense/logs/.local/graylog.password:/run/axis/graylog.password:ro
+    depends_on:
+      logs-graylog:
+        condition: service_started
+    networks: [defense_logs]
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
+
+volumes:
+  logs_mongo:
+  logs_datanode:
+  logs_graylog:

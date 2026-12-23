@@ -1,0 +1,60 @@
+# Стык после всех наложений Defense. Сам каталог edge не правит.
+# Подменяет монтирование Daily ./.local на deploy/defense/.local.
+# Подключать явно последним аргументом: -f defense/wire.yaml.
+# include из metrics/compose.yaml не используется: это не слияние с поздним -f.
+services:
+  edge:
+    volumes: !override
+      - ./defense/edge/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./defense/edge/edge-start.sh:/opt/axis/edge-start.sh:ro
+      - ./defense/.local/edge:/run/axis:ro
+      - caddy_data:/data
+      - caddy_config:/config
+      - caddy_admin:/run/caddy-admin
+    networks:
+      observe: {}
+
+  haproxy:
+    volumes: !override
+      - ./defense/edge/haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
+      - ./defense/edge/haproxy-start.sh:/opt/axis/haproxy-start.sh:ro
+      - ./defense/.local/edge/ca.crt:/run/axis/ca.crt:ro
+      - ./defense/.local/edge/tls.crt:/run/axis/tls.crt:ro
+      - ./defense/.local/edge/tls.key:/run/axis/tls.key:ro
+      - ./defense/.local/core/client-ca.crt:/run/axis/client-ca.crt:ro
+      - ./defense/.local/mcp/client.crt:/run/axis/client.crt:ro
+      - ./defense/.local/mcp/client.key:/run/axis/client.key:ro
+    networks:
+      - observe
+    healthcheck:
+      test: ["CMD-SHELL", "ps | grep -q '[h]aproxy'"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 5s
+
+  waf:
+    volumes: !override
+      - ./defense/edge/waf.py:/opt/axis/waf.py:ro
+      - ./defense/edge/policy:/opt/axis/policy:ro
+      - ./defense/.local/edge/ca.crt:/run/axis/ca.crt:ro
+      - ./defense/.local/edge/tls.crt:/run/axis/tls.crt:ro
+      - ./defense/.local/edge/tls.key:/run/axis/tls.key:ro
+      - caddy_admin:/run/caddy-admin:ro
+
+  mcp:
+    networks:
+      observe: {}
+
+  acl-allow:
+    volumes: !override
+      - ./defense/.local/edge/ca.crt:/run/axis/ca.crt:ro
+
+  acl-deny:
+    volumes: !override
+      - ./defense/.local/edge/ca.crt:/run/axis/ca.crt:ro
+
+networks:
+  observe:
+    internal: true
+    enable_ipv6: false

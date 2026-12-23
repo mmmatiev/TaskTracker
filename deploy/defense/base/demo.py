@@ -3,8 +3,9 @@
 
 Запуск из любого каталога:
   python3 deploy/defense/base/demo.py hello
-Нужны уже поднятый стенд, deploy/.local и для входа AXIS_OWNER_LOGIN / AXIS_OWNER_PASSWORD.
-Пароль не печатается. Прокси и узлы HA этот скрипт не создаёт.
+Нужен стенд sh deploy/defense/run.sh up: те же файлы Compose, последним defense/wire.yaml.
+Вход https://localhost:19464, CA deploy/defense/.local/ca.crt. Daily deploy/.local не используется.
+Для входа задайте AXIS_OWNER_LOGIN и AXIS_OWNER_PASSWORD. Пароль не печатается.
 """
 
 import json
@@ -17,7 +18,22 @@ from http.client import HTTPSConnection
 from pathlib import Path
 DEPLOY = Path(__file__).resolve().parents[2]
 ORIGIN = "https://localhost:19464"
-CA = DEPLOY / ".local" / "ca.crt"
+CA = DEPLOY / "defense" / ".local" / "ca.crt"
+# Тот же набор, что sh deploy/defense/run.sh up. wire.yaml последний.
+STACK = (
+    "compose.yaml",
+    "defense/base/compose.yaml",
+    "defense/edge/compose.yaml",
+    "defense/wire.yaml",
+)
+
+
+def compose_argv(*args):
+    command = ["docker", "compose", "-p", "axis-defense"]
+    for path in STACK:
+        command.extend(["-f", path])
+    command.extend(args)
+    return command
 
 
 def compose(*args, input_text=None, check=True):
@@ -25,17 +41,7 @@ def compose(*args, input_text=None, check=True):
     env["COMPOSE_PROJECT_NAME"] = "axis-defense"
     env.pop("COMPOSE_FILE", None)
     env.pop("COMPOSE_PROFILES", None)
-    command = [
-        "docker",
-        "compose",
-        "-p",
-        "axis-defense",
-        "-f",
-        "compose.yaml",
-        "-f",
-        "defense/base/compose.yaml",
-        *args,
-    ]
+    command = compose_argv(*args)
     result = subprocess.run(
         command,
         cwd=DEPLOY,
@@ -69,7 +75,7 @@ def project_is_defense():
 
 def https(method, path, body=None, cookie="", csrf=""):
     if not CA.is_file():
-        raise SystemExit("Нет deploy/.local/ca.crt. Сначала из deploy выполните ./prepare.sh")
+        raise SystemExit("Нет deploy/defense/.local/ca.crt. Сначала: sh deploy/defense/run.sh up")
     context = ssl.create_default_context(cafile=str(CA))
     connection = HTTPSConnection("localhost", 19464, timeout=20, context=context)
     payload = None if body is None else json.dumps(body)
@@ -167,7 +173,7 @@ def cmd_sql():
     project_is_defense()
     env = os.environ.copy()
     env["COMPOSE_PROJECT_NAME"] = "axis-defense"
-    env["COMPOSE_FILE"] = "compose.yaml:defense/base/compose.yaml"
+    env["COMPOSE_FILE"] = ":".join(STACK)
     env.pop("COMPOSE_PROFILES", None)
     result = subprocess.run(
         ["sh", "../tests/schema.sh", "../services/core/migrations/001_initial.sql"],
@@ -335,23 +341,16 @@ with connection() as conn:
     env = os.environ.copy()
     env["COMPOSE_PROJECT_NAME"] = "axis-defense"
     env.pop("COMPOSE_FILE", None)
+    env.pop("COMPOSE_PROFILES", None)
     proc = subprocess.run(
-        [
-            "docker",
-            "compose",
-            "-p",
-            "axis-defense",
-            "-f",
-            "compose.yaml",
-            "-f",
-            "defense/base/compose.yaml",
+        compose_argv(
             "exec",
             "-T",
             "core",
             "python",
             "-c",
             source,
-        ],
+        ),
         cwd=DEPLOY,
         input=secret,
         text=True,

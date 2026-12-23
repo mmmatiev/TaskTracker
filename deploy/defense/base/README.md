@@ -8,7 +8,7 @@
 
 ## Границы
 
-Скрипты показа готовы к запуску на поднятом стенде. В этой сессии выполнены разбор Python и `docker compose config` с фиктивными переменными. Живой hello, CRUD, SQL, Redis, серия, права и firewall на Linux не запускались. Строки матрицы 1.1–4.5 и 7.1 остаются непроверенными, пока показ не сохранён. Этапы 5, 6, 7.2–7.4, 8, 9 и 10 здесь не реализуются.
+Скрипты показа рассчитаны на уже поднятый стенд. Разбор и `docker compose config` в этой копии не запускались. Строки матрицы остаются «Не проверено». Этапы 5, 6, 7.2–7.4, 8, 9 и 10 здесь не реализуются. Общий запуск — [deploy/defense/README.md](../README.md).
 
 Пока каталог edge не подменил маршрут, API идёт из Caddy в `core:8445`, как в Daily. После подключения edge API должен идти в `haproxy`, а сертификат upstream по-прежнему на имя `core`. Масштаб `--scale core=2` показывает две реплики. Сверка серии рассчитана на одну реплику: публикация в `jobs` и чтение `results` живут в процессе Core. Успешный путь не пишет `correlation_id` в журнал процесса. Скрипт серии сверяет `outbox_event.id` с `inbox_event.event_id`: это `causation_id` ответа. Для этой сверки нужен один контейнер `core`.
 
@@ -18,37 +18,24 @@ Firewall создаёт только цепочки `AVD-IN`, `AVD-OUT` и `AVD-
 
 ## Интегратору
 
-Порядок из каталога `deploy`. Сначала база, затем файлы edge, затем файлы ha. Не добавлять второй сервис `haproxy` и не переименовывать `postgres` и `rabbitmq`.
+Сценарии этого каталога ходят в стенд `sh deploy/defense/run.sh up` из корня репозитория. Проект `axis-defense`. Файлы: `compose.yaml`, `defense/base/compose.yaml`, `defense/edge/compose.yaml`, последним `defense/wire.yaml`. Вход — `https://localhost:19464`. CA — `deploy/defense/.local/ca.crt`. Core поднимается с `--scale core=2`. Второй сервис `haproxy` не добавлять, `postgres` и `rabbitmq` не переименовывать.
+
+`run.sh up` сам вызывает `deploy/defense/prepare.sh`. Секреты пишутся в `deploy/defense/.local`. Это отдельная учебная копия, не `deploy/.local`. В Git её нет. Команда Compose из каталога `deploy` без `-p axis-defense` и без этих четырёх `-f` читает Daily `compose.yaml`.
+
+Владелец на этом стенде, из каталога `deploy`:
 
 ```sh
-cd deploy
-./prepare.sh
-./defense/base/stand.sh config --quiet
-./defense/base/stand.sh build
-./defense/base/stand.sh up -d --wait --wait-timeout 150 postgres redis rabbitmq
-./defense/base/stand.sh run --rm --no-deps core alembic upgrade head
-./defense/base/stand.sh up -d --wait --wait-timeout 150
+docker compose -p axis-defense \
+  -f compose.yaml \
+  -f defense/base/compose.yaml \
+  -f defense/edge/compose.yaml \
+  -f defense/wire.yaml \
+  run --rm --no-deps core python -m axis_core.owner init owner
 ```
-
-Две реплики Core, когда edge уже добавил `haproxy` в свой файл:
-
-```sh
-./defense/base/stand.sh -f defense/edge/compose.yaml up -d --scale core=2 --wait --wait-timeout 150
-```
-
-Имя файла edge и ha берётся из их каталогов. `stand.sh` всегда задаёт проект `axis-defense` и файлы `compose.yaml` плюс `defense/base/compose.yaml`. Чужой `-f` добавляется аргументом и не заменяет эти два. Обычный `docker compose up` в `deploy` поднимает Daily, для защиты его не использовать.
-
-Владелец на этом стенде:
-
-```sh
-./defense/base/stand.sh run --rm --no-deps core python -m axis_core.owner init owner
-```
-
-Секреты остаются в `deploy/.local`, который создаёт `./prepare.sh`. В Git их нет. Это синтетический набор локального стенда, не ключи продакшена.
 
 ## Показ
 
-Переменные входа задаются в окружении процесса и в README не записываются.
+Стенд уже поднят: `sh deploy/defense/run.sh up`. Скрипт открывает `https://localhost:19464` и проверяет `deploy/defense/.local/ca.crt`. Переменные входа задаются в окружении процесса и в README не записываются.
 
 ```sh
 export AXIS_OWNER_LOGIN=owner

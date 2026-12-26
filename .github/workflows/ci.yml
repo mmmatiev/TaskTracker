@@ -19,6 +19,12 @@ jobs:
         run: make setup
       - name: Check code, tests and build
         run: make check
+      - name: Validate Defense profiles and edge rules
+        run: |
+          sh deploy/defense/check.sh
+          sh deploy/defense/edge/check.sh
+          sh deploy/defense/metrics/check.sh
+          sh deploy/defense/logs/config-check.sh
       - name: Rehearse isolated infrastructure
         run: make rehearse
 

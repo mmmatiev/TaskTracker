@@ -1,0 +1,11 @@
+# Reserved for one isolated rehearsal at a time. Never applied to Daily or Defense.
+networks:
+  edge_public: {ipam: {config: [{subnet: 10.214.80.0/28}]}}
+  edge_web: {ipam: {config: [{subnet: 10.214.80.16/28}]}}
+  edge_core: {ipam: {config: [{subnet: 10.214.80.32/28}]}}
+  edge_mcp: {ipam: {config: [{subnet: 10.214.80.48/28}]}}
+  mcp_core: {ipam: {config: [{subnet: 10.214.80.64/28}]}}
+  core_db: {ipam: {config: [{subnet: 10.214.80.80/28}]}}
+  core_redis: {ipam: {config: [{subnet: 10.214.80.96/28}]}}
+  core_mq: {ipam: {config: [{subnet: 10.214.80.112/28}]}}
+  worker_mq: {ipam: {config: [{subnet: 10.214.80.128/28}]}}

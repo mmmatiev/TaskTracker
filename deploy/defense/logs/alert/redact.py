@@ -3,6 +3,7 @@
 import re
 from pathlib import Path
 
+
 def _key_file(path=None):
     if path:
         return Path(path)

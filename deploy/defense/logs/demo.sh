@@ -26,16 +26,17 @@ case "$CMD" in
     ;;
   search)
     cat <<'EOF'
+Введите пароль по запросу curl.
 Graylog, после входа через https://127.0.0.1:19000 (CA: deploy/defense/logs/.local/certs/ca.crt):
-  curl -sk --cacert defense/logs/.local/certs/ca.crt -u "admin:$(cat defense/logs/.local/graylog.password)" \
+  curl -fsS --cacert defense/logs/.local/certs/ca.crt -u admin \
     "https://127.0.0.1:19000/api/search/universal/relative?query=service:haproxy&range=3600&limit=20"
 ELK, после индексации:
-  curl -sk --cacert defense/logs/.local/certs/ca.crt -u "elastic:$(cat <(awk -F= '$1=="ELASTIC_PASSWORD"{print $2}' defense/logs/.local/env))" \
+  curl -fsS --cacert defense/logs/.local/certs/ca.crt -u elastic \
     "https://127.0.0.1:15601/"
 Splunk, только если оператор сам принял лицензию:
   открыть https://127.0.0.1:18000 и выполнить index=main sourcetype=axis:log
 Приёмник:
-  curl -sk --cacert defense/logs/.local/certs/ca.crt https://127.0.0.1:9444/received
+  curl -fsS --cacert defense/logs/.local/certs/ca.crt https://127.0.0.1:9444/received
 EOF
     exit 0
     ;;

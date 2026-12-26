@@ -1,0 +1,2 @@
+# Historical Graylog example read a local file via shell substitution. No literal password.
+fae36a3030ef191cb4cc82b74663f90df3520f95:deploy/defense/logs/demo.sh:curl-auth-user:30

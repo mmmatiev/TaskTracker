@@ -1,9 +1,7 @@
 #!/bin/sh
 # Синтаксис, py_compile и docker compose config --format json. Без sudo, без up/down и без чтения секретов.
 set -eu
-if set -o pipefail 2>/dev/null; then
-  :
-fi
+if (set -o pipefail) 2>/dev/null; then set -o pipefail; fi
 HERE=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
 DEPLOY=$(CDPATH= cd -- "$HERE/.." && pwd)
 ROOT=$(CDPATH= cd -- "$DEPLOY/.." && pwd)

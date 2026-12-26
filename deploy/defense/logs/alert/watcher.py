@@ -107,7 +107,13 @@ def evaluate(events, alert_window, auth_window, auth_threshold):
         if item.get("check") == "core" and item.get("replica"):
             replica = str(item["replica"])
             outcome = str(item.get("outcome", "")).lower()
-            state = "down" if outcome in ("down", "fail", "failed") else "up" if outcome in ("up", "ok") else state
+            state = (
+                "down"
+                if outcome in ("down", "fail", "failed")
+                else "up"
+                if outcome in ("up", "ok")
+                else state
+            )
         if replica and state:
             bucket = checks.setdefault(
                 replica,
@@ -270,24 +276,36 @@ def run_once(inbox, state, url, ca_file, dry_run, alert_window, auth_window, aut
         try:
             deliver(url, ca_file, body)
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
-            print(f"delivery failed rule={body.get('rule')} instance={body.get('instance')} error={exc.__class__.__name__}")
+            print(
+                f"delivery failed rule={body.get('rule')} instance={body.get('instance')} error={exc.__class__.__name__}"
+            )
             continue
         append_state(state, body)
-        print(f"delivered kind={body.get('kind')} rule={body.get('rule')} instance={body.get('instance') or body.get('account')}")
+        print(
+            f"delivered kind={body.get('kind')} rule={body.get('rule')} instance={body.get('instance') or body.get('account')}"
+        )
     return fresh
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--inbox", default=os.environ.get("AXIS_INBOX", "/inbox"))
-    parser.add_argument("--state", default=os.environ.get("AXIS_ALERT_STATE", "/inbox/D/watcher-sent.jsonl"))
+    parser.add_argument(
+        "--state", default=os.environ.get("AXIS_ALERT_STATE", "/inbox/D/watcher-sent.jsonl")
+    )
     parser.add_argument("--url", default=os.environ.get("AXIS_ALERT_URL", ""))
     parser.add_argument("--ca", default=os.environ.get("AXIS_ALERT_CA", ""))
     parser.add_argument("--once", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
-    parser.add_argument("--alert-window", type=int, default=int(os.environ.get("AXIS_ALERT_WINDOW", "120")))
-    parser.add_argument("--auth-window", type=int, default=int(os.environ.get("AXIS_AUTH_WINDOW", "60")))
-    parser.add_argument("--auth-threshold", type=int, default=int(os.environ.get("AXIS_AUTH_THRESHOLD", "5")))
+    parser.add_argument(
+        "--alert-window", type=int, default=int(os.environ.get("AXIS_ALERT_WINDOW", "120"))
+    )
+    parser.add_argument(
+        "--auth-window", type=int, default=int(os.environ.get("AXIS_AUTH_WINDOW", "60"))
+    )
+    parser.add_argument(
+        "--auth-threshold", type=int, default=int(os.environ.get("AXIS_AUTH_THRESHOLD", "5"))
+    )
     args = parser.parse_args()
     while True:
         run_once(

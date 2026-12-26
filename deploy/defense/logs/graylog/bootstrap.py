@@ -99,7 +99,9 @@ def main():
                 print(f"preflight {method} {path} status={status}")
             preflight_done = True
         time.sleep(5)
-    raise SystemExit("graylog input was not created; finish Data Node preflight in the UI and rerun logs-bootstrap")
+    raise SystemExit(
+        "graylog input was not created; finish Data Node preflight in the UI and rerun logs-bootstrap"
+    )
 
 
 if __name__ == "__main__":

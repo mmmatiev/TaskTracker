@@ -9,7 +9,7 @@ services:
     <<: *common
     image: caddy:2.10.2-alpine@sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d
     mem_limit: 128m
-    ports: ['127.0.0.1:443:443']
+    ports: ['127.0.0.1:${AXIS_HTTPS_PORT:-443}:443']
     volumes:
       - ./edge/Caddyfile:/etc/caddy/Caddyfile:ro
       - ./.local/edge:/run/axis:ro

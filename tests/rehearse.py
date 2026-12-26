@@ -7,7 +7,7 @@ import planning
 import secrets
 import subprocess
 import tasks
-from smoke import compose, execute, readiness, require, routes, smoke
+from smoke import HTTPS_PORT, compose, execute, readiness, require, routes, smoke
 
 PROJECT = "axis-test-" + secrets.token_hex(5)
 
@@ -92,7 +92,13 @@ else:
 
 
 if __name__ == "__main__":
-    os.environ.update(COMPOSE_PROJECT_NAME=PROJECT, AXIS_PROFILE="local")
+    require(1 <= HTTPS_PORT <= 65535, "Invalid local rehearsal port")
+    os.environ.update(
+        COMPOSE_PROJECT_NAME=PROJECT,
+        AXIS_PROFILE="local",
+        AXIS_ORIGIN="https://localhost" + (f":{HTTPS_PORT}" if HTTPS_PORT != 443 else ""),
+        COMPOSE_FILE=os.pathsep.join(("compose.yaml", "compose.rehearse.yaml")),
+    )
     print("Synthetic project", PROJECT, flush=True)
     require(not compose("ps", "-aq").strip(), "Unexpected existing containers")
     for kind in ("volume", "network"):

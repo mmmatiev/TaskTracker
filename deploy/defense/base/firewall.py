@@ -121,7 +121,9 @@ def inspect_stand():
     for name in foreign.splitlines():
         if not name or name.startswith(PREFIX):
             continue
-        info = json.loads(subprocess.check_output(["docker", "network", "inspect", name], text=True))
+        info = json.loads(
+            subprocess.check_output(["docker", "network", "inspect", name], text=True)
+        )
         for block in info[0].get("IPAM", {}).get("Config") or []:
             raw = block.get("Subnet")
             if not raw or ":" in raw:
@@ -155,7 +157,25 @@ def build(networks):
         if "edge" in members and len(members) == 1:
             edge_ips.extend(item.ip for item in members["edge"])
     for ip in edge_ips:
-        allows.append(("AVD-OUT", ["-d", str(ip), "-p", "tcp", "--dport", "443", "-m", "comment", "--comment", "AVD-F01", "-j", "RETURN"]))
+        allows.append(
+            (
+                "AVD-OUT",
+                [
+                    "-d",
+                    str(ip),
+                    "-p",
+                    "tcp",
+                    "--dport",
+                    "443",
+                    "-m",
+                    "comment",
+                    "--comment",
+                    "AVD-F01",
+                    "-j",
+                    "RETURN",
+                ],
+            )
+        )
     for source, target, port, comment in FLOWS:
         pairs = endpoints(networks, source, target)
         for src, dst in pairs:
@@ -228,7 +248,9 @@ def assert_scoped(allows, drops, subnets):
         text = " ".join(args)
         if "--dport 22" in text or "--sport 22" in text:
             raise SystemExit("Отказ: DROP задевает SSH.")
-        if not any(str(subnet) in text or str(subnet.network_address) in text for subnet in subnets):
+        if not any(
+            str(subnet) in text or str(subnet.network_address) in text for subnet in subnets
+        ):
             if "-d" not in args and "-s" not in args:
                 raise SystemExit("Отказ: DROP без адреса стенда.")
 
@@ -255,7 +277,9 @@ def render_text(allows, drops):
 def chain_exists():
     listed = iptables("-S", check=False)
     text = listed.stdout
-    return any(f"-N {name}" in text or f"-A {parent} -j {name}" in text for parent, name in CHAINS.items())
+    return any(
+        f"-N {name}" in text or f"-A {parent} -j {name}" in text for parent, name in CHAINS.items()
+    )
 
 
 def remove_chains():
@@ -284,7 +308,9 @@ def install(allows, drops):
             iptables("-I", parent, "1", "-j", chain)
             iptables("-A", chain, "-p", "tcp", "--dport", "22", "-j", "RETURN")
             iptables("-A", chain, "-p", "tcp", "--sport", "22", "-j", "RETURN")
-            iptables("-A", chain, "-m", "conntrack", "--ctstate", "ESTABLISHED,RELATED", "-j", "RETURN")
+            iptables(
+                "-A", chain, "-m", "conntrack", "--ctstate", "ESTABLISHED,RELATED", "-j", "RETURN"
+            )
         for chain, args in allows:
             iptables("-A", chain, *args)
         for args in drops:
@@ -359,7 +385,9 @@ def demo():
         if info["Config"]["Labels"].get("com.docker.compose.project") != PROJECT:
             raise SystemExit("Отказ: mcp не из axis-defense.")
         network_name = PREFIX + "core_db"
-        listed = subprocess.check_output(["docker", "network", "ls", "--format", "{{.Name}}"], text=True)
+        listed = subprocess.check_output(
+            ["docker", "network", "ls", "--format", "{{.Name}}"], text=True
+        )
         if network_name not in listed.splitlines():
             raise SystemExit("Сеть core_db стенда не найдена.")
         subprocess.check_call(["docker", "network", "connect", network_name, mcp_id])

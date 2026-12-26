@@ -101,9 +101,7 @@ def render():
             _outbox_errors += 1
         errors = _outbox_errors
         conflicts = _conflicts
-        snapshot = {
-            key: (list(counts), _sums.get(key, 0.0)) for key, counts in _buckets.items()
-        }
+        snapshot = {key: (list(counts), _sums.get(key, 0.0)) for key, counts in _buckets.items()}
     lines = [
         "# HELP axis_app_info Core metrics endpoint.",
         "# TYPE axis_app_info gauge",
@@ -127,9 +125,7 @@ def render():
             f'axis_http_request_duration_seconds_bucket{{{labels},le="+Inf"}} {counts[-1]}'
         )
         lines.append(f"axis_http_request_duration_seconds_sum{{{labels}}} {total:.6f}")
-        lines.append(
-            f"axis_http_request_duration_seconds_count{{{labels}}} {counts[-1]}"
-        )
+        lines.append(f"axis_http_request_duration_seconds_count{{{labels}}} {counts[-1]}")
     lines.append("# HELP axis_outbox_unsent_events Pending or leased outbox rows.")
     lines.append("# TYPE axis_outbox_unsent_events gauge")
     lines.append(

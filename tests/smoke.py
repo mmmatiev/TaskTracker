@@ -12,6 +12,7 @@ import time
 
 DEPLOY = Path(__file__).resolve().parents[1] / "deploy"
 os.chdir(DEPLOY)
+HTTPS_PORT = int(os.environ.get("AXIS_HTTPS_PORT", "443"))
 
 
 def compose(*args, capture=True, stdin=None):
@@ -32,7 +33,10 @@ def require(ok, message):
 
 def request(path, status, *, data=None, headers=None):
     conn = http.client.HTTPSConnection(
-        "localhost", timeout=10, context=ssl.create_default_context(cafile=".local/ca.crt")
+        "localhost",
+        HTTPS_PORT,
+        timeout=10,
+        context=ssl.create_default_context(cafile=".local/ca.crt"),
     )
     try:
         conn.request("GET" if data is None else "POST", path, data, headers or {})
@@ -61,7 +65,7 @@ def home_page():
                 raise
             if time.monotonic() >= deadline:
                 raise
-            print(f"Waiting for localhost:443 ({type(error).__name__})")
+            print(f"Waiting for localhost:{HTTPS_PORT} ({type(error).__name__})")
             time.sleep(0.5)
 
 
@@ -154,7 +158,9 @@ def inspect_stack():
     for name, c in services.items():
         bindings = c["HostConfig"]["PortBindings"] or {}
         allowed = (
-            {"443/tcp": [{"HostIp": "127.0.0.1", "HostPort": "443"}]} if name == "edge" else {}
+            {"443/tcp": [{"HostIp": "127.0.0.1", "HostPort": str(HTTPS_PORT)}]}
+            if name == "edge"
+            else {}
         )
         require(bindings == allowed, f"Unexpected published ports for {name}: {bindings}")
         require(c["State"]["Health"]["Status"] == "healthy", f"{name} unhealthy")
@@ -175,7 +181,7 @@ def inspect_stack():
         sorted(" ".join(sorted(pair)) for pair in nets.values()) == sorted(expected),
         f"Network membership mismatch: {nets}",
     )
-    print("8 services, 9 networks, only 127.0.0.1:443 published")
+    print(f"8 services, 9 networks, only 127.0.0.1:{HTTPS_PORT} published")
     return execute("core", "printenv", "AXIS_PROFILE").strip()
 
 

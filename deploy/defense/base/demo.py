@@ -16,6 +16,7 @@ import sys
 import uuid
 from http.client import HTTPSConnection
 from pathlib import Path
+
 DEPLOY = Path(__file__).resolve().parents[2]
 ORIGIN = "https://localhost:19464"
 CA = DEPLOY / "defense" / ".local" / "ca.crt"
@@ -104,9 +105,13 @@ def owner_env():
 
 def login():
     name, password = owner_env()
-    status, data, cookie_header = https("POST", "/api/v1/session", {"login": name, "password": password})
+    status, data, cookie_header = https(
+        "POST", "/api/v1/session", {"login": name, "password": password}
+    )
     if status != 200:
-        raise SystemExit(f"Вход не выполнен, HTTP {status}, код {data.get('error', {}).get('code', '')}")
+        raise SystemExit(
+            f"Вход не выполнен, HTTP {status}, код {data.get('error', {}).get('code', '')}"
+        )
     marker = "__Host-axis_session="
     if marker not in cookie_header:
         raise SystemExit("Сессионная cookie не получена.")
@@ -189,8 +194,7 @@ def cmd_sql():
 def redis_value(expression):
     script = (
         'REDISCLI_AUTH="$(cat /run/axis/redis.password)" '
-        "redis-cli --tls --cacert /run/axis/ca.crt -h redis "
-        + expression
+        "redis-cli --tls --cacert /run/axis/ca.crt -h redis " + expression
     )
     result = compose("exec", "-T", "redis", "sh", "-c", script)
     return result.stdout.strip()

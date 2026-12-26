@@ -34,7 +34,7 @@ if [ "$(id -u)" = 0 ]; then
     /opt/axis/definitions.json /tmp/axis-rabbit/definitions.template.json
   install -o rabbitmq -g rabbitmq -m 0755 \
     /opt/axis/start.sh /usr/local/bin/axis-rabbit-start.sh
-  exec /usr/local/bin/gosu rabbitmq /bin/bash /usr/local/bin/axis-rabbit-start.sh
+  exec gosu rabbitmq /bin/bash /usr/local/bin/axis-rabbit-start.sh
 fi
 
 export HOME=/var/lib/rabbitmq

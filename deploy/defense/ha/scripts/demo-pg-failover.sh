@@ -6,7 +6,7 @@ cd "$(CDPATH= cd -- "$(dirname "$0")/../../.." && pwd)"
 guard_project
 
 compose() {
-  docker compose -p axis-defense -f compose.yaml -f defense/ha/compose.yaml "$@"
+  docker compose -p axis-defense -f compose.yaml -f defense/base/compose.yaml -f defense/ha/compose.yaml "$@"
 }
 
 primary=
@@ -63,4 +63,4 @@ else
 fi
 echo "promotion_seconds=$((promoted - start))"
 echo "access_seconds=$((access - start))"
-echo "Вернуть узел: docker compose -p axis-defense -f compose.yaml -f defense/ha/compose.yaml start ${primary}"
+echo "Вернуть узел: docker compose -p axis-defense -f compose.yaml -f defense/base/compose.yaml -f defense/ha/compose.yaml start ${primary}"

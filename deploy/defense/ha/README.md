@@ -16,25 +16,20 @@
 | `deploy/defense/ha/backup/` | Базовая копия и изолированное восстановление |
 | `deploy/defense/ha/scripts/` | Проверка конфигурации, допуск, аварии, копия |
 
-Порядок запуска из `deploy` после `./prepare.sh`:
+Изолированный прогон хранилищ из каталога `deploy`. Используйте отдельный Docker-хост без другого проекта `axis-defense`. Не запускайте поверх лёгкого или полного стенда. Для приложения с edge и мониторингом используйте общий [сценарий Defense](../README.md).
 
 ```sh
-export COMPOSE_PROJECT_NAME=axis-defense
-files="-p axis-defense -f compose.yaml -f defense/ha/compose.yaml"
-
-AXIS_PROFILE=defense AXIS_ORIGIN=https://defense.invalid AXIS_CACHE_GENERATION=stage5-local \
-  docker compose $files config --quiet
-
-docker compose $files build pg1 pg2 etcd1 etcd2 etcd3 postgres rabbitmq
-
-docker compose $files up -d etcd1 etcd2 etcd3 pg1 pg2 postgres mq1 mq2 mq3 rabbitmq redis
-
-docker compose $files run --rm --no-deps core alembic upgrade head
-
-docker compose $files up -d --scale core=2
+sh defense/prepare.sh
+export COMPOSE_PROJECT_NAME=axis-defense AXIS_PROFILE=defense
+export AXIS_ORIGIN=https://localhost:19464 AXIS_CACHE_GENERATION=stage5-local
+export COMPOSE_FILE=compose.yaml:defense/base/compose.yaml:defense/ha/compose.yaml
+docker compose config --quiet
+docker compose build pg1 pg2 etcd1 etcd2 etcd3 postgres rabbitmq
+docker compose up -d --wait --wait-timeout 480 etcd1 etcd2 etcd3 pg1 pg2 postgres mq1 mq2 mq3 rabbitmq redis
+docker compose run --build --rm --no-deps core alembic upgrade head
 ```
 
-Миграции выполняет интегратор после `healthy` у сервисов `postgres` и `rabbitmq`. Этот каталог схему приложения не накатывает. Повторный `alembic upgrade head` безопасен так же, как в Daily.
+Дождитесь `Replica / streaming` в `docker compose exec pg1 patronictl -c /tmp/axis-pg/patroni.yml list`. При первом старте создание реплики может занять несколько минут. Результат `config` сам по себе не подтверждает работоспособность узлов.
 
 Чистый стенд сам выбирает первый primary, создаёт роль `axis_core` и базу `axis`, один раз записывает допуск и на узле `mq1` объявляет кворумные очереди после сбора трёх брокеров. Пока допуск не записан, dbproxy не становится здоровым и Core не стартует.
 
@@ -79,17 +74,22 @@ RabbitMQ: три узла, очереди `jobs`, `results`, retry и DLQ — qu
 
 Авария очереди: найти лидера `jobs`, убить только его контейнер, показать новый лидер и ответ прокси `200` при двух живых узлах. Сообщение приложения скрипт не публикует: очереди `jobs` и `results` заняты Core и Worker.
 
-Копия и изолированное восстановление:
+Копия и изолированное восстановление. Сначала сделайте базовую копию. Создайте точку на текущем primary **после** завершения копирования. Подставьте имя лидера из Patroni, используйте новое имя точки в каждом прогоне. Команды для отдельного стенда выше.
 
 ```sh
-docker compose -p axis-defense -f compose.yaml -f defense/ha/compose.yaml exec -T pg1 \
-  psql -h /var/run/postgresql -U axis_admin -d axis -c "SELECT pg_create_restore_point('marker_before_revoke'); SELECT pg_switch_wal();"
-
 ./defense/ha/scripts/backup.sh
+primary=pg2
+point="axis_$(date +%s)"
+docker compose exec -T "$primary" psql -U axis_admin -d axis -v ON_ERROR_STOP=1 \
+  -c "SELECT pg_create_restore_point('$point')" -c "SELECT pg_switch_wal()"
+docker compose exec -T "$primary" psql -U axis_admin -d axis -c 'SELECT last_archived_wal, last_archived_time, failed_count FROM pg_stat_archiver'
+```
 
-AXIS_RECOVERY_TARGET_NAME=marker_before_revoke ./defense/ha/scripts/restore.sh
-docker compose -p axis-defense -f compose.yaml -f defense/ha/compose.yaml exec pgrestore \
-  psql -h /var/run/postgresql -U axis_admin -d axis
+Проверьте, что сегмент с точкой попал в архив. Используйте пустой том восстановления. При запуске `pgrestore` очищает свой каталог данных.
+
+```sh
+AXIS_RECOVERY_TARGET_NAME="$point" ./defense/ha/scripts/restore.sh
+docker compose --profile restore exec pgrestore psql -U axis_admin -d axis -c 'SELECT pg_is_wal_replay_paused()'
 ```
 
 `pgrestore` сидит в сети `restore_net`, слушает только `127.0.0.1` внутри контейнера и выходит, если резолвятся `etcd1` или `pg1`. В кластер его не добавлять. Для точки по времени вместо имени: `AXIS_RECOVERY_TARGET_TIME='2026-12-21 10:00:00+00'`.
@@ -113,7 +113,7 @@ docker compose -p axis-defense -f compose.yaml -f defense/ha/compose.yaml exec p
 
 ## Границы этой поставки
 
-Синтаксис, JSON и `docker compose config` в этой копии не запускались. Кластер, failover, копия и восстановление не исполнялись. Секреты узлов — `deploy/defense/.local`, не Daily `deploy/.local`. Общий порядок — [deploy/defense/README.md](../README.md).
+В 3.9 в отдельном проекте Docker проверены оба переключения и восстановление PostgreSQL на именованную точку. Проверка проводилась с тестовыми записями и ручным допуском. См. [журнал](../../../docs/progress.md). Секреты узлов — `deploy/defense/.local`, не Daily `deploy/.local`. Общий порядок — [deploy/defense/README.md](../README.md).
 
 - Один хост и один проект Compose. Это не три ВМ A/B/C и не отказ всего приложения.
 - etcd и REST Patroni на `8008` работают по HTTP во внутренней сети `pg_cluster`. mTLS нет: `prepare.sh` не сохраняет ключ CA, выпустить сертификаты `etcd1` и `pg1` тем же CA нельзя. Порты наружу не опубликованы.

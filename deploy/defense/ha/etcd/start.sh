@@ -1,6 +1,7 @@
 #!/bin/sh
 set -eu
 name=${ETCD_NAME:?}
+unset ETCD_NAME # etcd rejects duplicate configuration via environment and --name.
 data=/etcd-data
 mkdir -p "$data"
 if [ -d "$data/member" ]; then

@@ -192,7 +192,7 @@ services:
     healthcheck:
       test:
         - CMD-SHELL
-        - 'test -f /cluster-ready/ready && /usr/local/bin/gosu rabbitmq rabbitmq-diagnostics -q check_running && /usr/local/bin/gosu rabbitmq rabbitmq-diagnostics -q check_port_listener 5671 && /usr/local/bin/gosu rabbitmq rabbitmq-diagnostics -q check_port_listener 15692'
+        - 'test -f /cluster-ready/ready && gosu rabbitmq rabbitmq-diagnostics -q check_running && gosu rabbitmq rabbitmq-diagnostics -q check_port_listener 5671 && gosu rabbitmq rabbitmq-diagnostics -q check_port_listener 15692'
       interval: 10s
       timeout: 10s
       retries: 30
@@ -214,7 +214,7 @@ services:
     healthcheck:
       test:
         - CMD-SHELL
-        - '/usr/local/bin/gosu rabbitmq rabbitmq-diagnostics -q check_running && /usr/local/bin/gosu rabbitmq rabbitmq-diagnostics -q check_port_listener 5671 && /usr/local/bin/gosu rabbitmq rabbitmq-diagnostics -q check_port_listener 15692'
+        - 'gosu rabbitmq rabbitmq-diagnostics -q check_running && gosu rabbitmq rabbitmq-diagnostics -q check_port_listener 5671 && gosu rabbitmq rabbitmq-diagnostics -q check_port_listener 15692'
       interval: 10s
       timeout: 10s
       retries: 30
@@ -235,7 +235,7 @@ services:
     healthcheck:
       test:
         - CMD-SHELL
-        - '/usr/local/bin/gosu rabbitmq rabbitmq-diagnostics -q check_running && /usr/local/bin/gosu rabbitmq rabbitmq-diagnostics -q check_port_listener 5671 && /usr/local/bin/gosu rabbitmq rabbitmq-diagnostics -q check_port_listener 15692'
+        - 'gosu rabbitmq rabbitmq-diagnostics -q check_running && gosu rabbitmq rabbitmq-diagnostics -q check_port_listener 5671 && gosu rabbitmq rabbitmq-diagnostics -q check_port_listener 15692'
       interval: 10s
       timeout: 10s
       retries: 30

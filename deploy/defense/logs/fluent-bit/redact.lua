@@ -5,8 +5,8 @@ local function load_keys()
     if not f then
         return
     end
-    for line in f:lines() do
-        line = line:gsub("%s+", "")
+    for raw in f:lines() do
+        local line = raw:gsub("%s+", "")
         if line ~= "" and line:sub(1, 1) ~= "#" then
             keys[#keys + 1] = line:lower()
         end
@@ -24,13 +24,13 @@ local function scrub(text)
     if type(text) ~= "string" then
         return text
     end
+    text = text:gsub('[Bb][Ee][Aa][Rr][Ee][Rr]%s+[^%s",}]+', "Bearer [filtered]")
     for _, key in ipairs(keys) do
         local pat = escape_pat(key)
         text = text:gsub('("' .. pat .. '"%s*:%s*")[^"]*"', '%1[filtered]"')
-        text = text:gsub("(" .. pat .. "%s*=%s*)%S+", "%1[filtered]")
-        text = text:gsub("(" .. pat .. "%s*:%s*)%S+", "%1[filtered]")
+        text = text:gsub("(" .. pat .. '%s*=%s*)[^%s",}]+', "%1[filtered]")
+        text = text:gsub("(" .. pat .. '%s*:%s*)[^%s",}]+', "%1[filtered]")
     end
-    text = text:gsub("[Bb]earer%s+%S+", "Bearer [filtered]")
     text = text:gsub("-----BEGIN%s+[A-Z%s]-PRIVATE KEY-----.-+-----END%s+[A-Z%s]-PRIVATE KEY-----", "[filtered-private-key]")
     return text
 end

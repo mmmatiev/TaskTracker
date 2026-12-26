@@ -4,6 +4,10 @@ import { check } from "k6";
 const mode = __ENV.MODE || "unspecified";
 
 export const options = {
+  thresholds: {
+    checks: ["rate==1"],
+    http_req_failed: ["rate==0"],
+  },
   scenarios: {
     api: {
       executor: "ramping-vus",
@@ -17,7 +21,6 @@ export const options = {
   },
   tlsAuth: [
     {
-      domains: ["localhost"],
       // От каталога скрипта: deploy/defense/.local. CA сервера — SSL_CERT_FILE.
       cert: open(__ENV.K6_CERT || "../../.local/mcp/client.crt"),
       key: open(__ENV.K6_KEY || "../../.local/mcp/client.key"),
@@ -43,6 +46,7 @@ export function handleSummary(data) {
     rps: reqs.rate ?? null,
     p95_ms: duration["p(95)"] ?? null,
     error_rate: failed.rate ?? null,
+    check_rate: data.metrics.checks?.values?.rate ?? null,
   };
   return { stdout: JSON.stringify(report) + "\n" };
 }

@@ -25,6 +25,8 @@ jobs:
           sh deploy/defense/edge/check.sh
           sh deploy/defense/metrics/check.sh
           sh deploy/defense/logs/config-check.sh
+          cp -R deploy/defense/logs "$RUNNER_TEMP/axis-logs"
+          sh "$RUNNER_TEMP/axis-logs/demo.sh" all
       - name: Rehearse isolated infrastructure
         run: make rehearse
 

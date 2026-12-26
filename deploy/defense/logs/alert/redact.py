@@ -44,28 +44,28 @@ def load_keys(path=None):
 
 
 def _patterns(keys):
-    compiled = []
+    # Mask the credential before a neighbouring field can consume the scheme.
+    compiled = [(re.compile(r"Bearer\s+[^\s\",}]+", re.IGNORECASE), "Bearer [filtered]")]
     for key in keys:
         quoted = re.escape(key)
         compiled.append(
             (
-                re.compile(rf'("{quoted}"\s*:\s*")[^"]*"', re.IGNORECASE),
+                re.compile(rf'("{quoted}"\s*:\s*")(?:[^"\\]|\\.)*"', re.IGNORECASE),
                 r'\1[filtered]"',
             )
         )
         compiled.append(
             (
-                re.compile(rf"({quoted}\s*=\s*)\S+", re.IGNORECASE),
+                re.compile(rf'({quoted}\s*=\s*)[^\s",}}]+', re.IGNORECASE),
                 r"\1[filtered]",
             )
         )
         compiled.append(
             (
-                re.compile(rf"({quoted}\s*:\s*)\S+", re.IGNORECASE),
+                re.compile(rf'({quoted}\s*:\s*)[^\s",}}]+', re.IGNORECASE),
                 r"\1[filtered]",
             )
         )
-    compiled.append((re.compile(r"[Bb]earer\s+\S+"), "Bearer [filtered]"))
     compiled.append(
         (
             re.compile(

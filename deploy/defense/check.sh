@@ -135,6 +135,11 @@ for service in services.values():
             elif len(parts) == 2:
                 note("", parts[0])
 
+if services["edge"].get("ports") or "19465" in published:
+    sys.exit("direct ingress bypasses WAF")
+ingress = [item for item in services["waf"]["ports"] if item.get("published") == "19464"]
+if len(ingress) != 1 or ingress[0]["target"] != 8447 or published.count("19464") != 1:
+    sys.exit("expected one WAF entry on port 19464")
 if "443" in published:
     sys.exit("daily port 443 is published")
 for port in ("19464", "9090", "3000", "9444"):

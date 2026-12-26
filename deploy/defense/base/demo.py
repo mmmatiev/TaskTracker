@@ -14,6 +14,7 @@ import os
 import ssl
 import subprocess
 import sys
+import time
 import uuid
 from http.client import HTTPSConnection
 from pathlib import Path
@@ -79,7 +80,6 @@ def https(method, path, body=None, cookie="", csrf=""):
     if not CA.is_file():
         raise SystemExit("Нет deploy/defense/.local/ca.crt. Сначала: sh deploy/defense/run.sh up")
     context = ssl.create_default_context(cafile=str(CA))
-    connection = HTTPSConnection("localhost", 19464, timeout=20, context=context)
     payload = None if body is None else json.dumps(body)
     headers = {
         "Origin": ORIGIN,
@@ -89,9 +89,17 @@ def https(method, path, body=None, cookie="", csrf=""):
         "Content-Type": "application/json",
         "Accept": "application/json",
     }
-    connection.request(method, path, payload, headers)
-    response = connection.getresponse()
-    raw = response.read()
+    for attempt in range(2):
+        connection = HTTPSConnection("localhost", 19464, timeout=20, context=context)
+        connection.request(method, path, payload, headers)
+        response = connection.getresponse()
+        raw = response.read()
+        if response.status != 429 or response.getheader("X-WAF-Rule") != "rate":
+            break
+        if attempt:
+            raise SystemExit("Квота WAF занята. Закройте другие клиенты Defense.")
+        print("Ожидание нового окна WAF (61 с)", flush=True)
+        time.sleep(61)
     data = json.loads(raw) if raw else {}
     return response.status, data, response.getheader("Set-Cookie") or ""
 
@@ -345,6 +353,7 @@ with connection() as conn:
 
 def token_status(secret):
     source = """import sys
+import time
 from fastapi import HTTPException
 from axis_core.db import connection
 from axis_core.tokens import authenticate

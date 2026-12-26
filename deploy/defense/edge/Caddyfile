@@ -58,30 +58,7 @@
 		format json
 	}
 	route {
-		@denied remote_ip 10.214.61.20/32
-		handle @denied {
-			header X-Edge-ACL deny
-			respond "denied" 403
-		}
-		@allowed remote_ip 127.0.0.0/8 ::1/128 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16
-		handle @allowed {
-			import routes
-		}
-		handle {
-			header X-Edge-ACL deny
-			respond "denied" 403
-		}
-	}
-}
-
-:444 {
-	tls /run/axis/tls.crt /run/axis/tls.key
-	log {
-		output stdout
-		format json
-	}
-	route {
-		@allowed remote_ip 10.214.61.10/32 127.0.0.1/32
+		@allowed remote_ip 10.214.61.4/32 127.0.0.1/32
 		handle @allowed {
 			import routes
 		}

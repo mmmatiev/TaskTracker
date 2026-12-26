@@ -11,8 +11,7 @@ services:
     depends_on:
       haproxy:
         condition: service_healthy
-    ports: !override
-      - "127.0.0.1:19464:443"
+    ports: !override []
     volumes: !override
       - ./defense/edge/Caddyfile:/etc/caddy/Caddyfile:ro
       - ./defense/edge/edge-start.sh:/opt/axis/edge-start.sh:ro
@@ -21,7 +20,6 @@ services:
       - caddy_config:/config
       - caddy_admin:/run/caddy-admin
     networks: !override
-      edge_public: {}
       edge_web: {}
       edge_core: {}
       edge_mcp: {}
@@ -77,7 +75,7 @@ services:
     entrypoint: ["python", "-u", "/opt/axis/waf.py"]
     environment:
       WAF_LISTEN: 0.0.0.0:8447
-      WAF_UPSTREAM_HOST: edge
+      WAF_UPSTREAM_HOST: 10.214.61.3
       WAF_UPSTREAM_PORT: "443"
       WAF_CA: /run/axis/ca.crt
       WAF_CERT: /run/axis/tls.crt
@@ -91,7 +89,7 @@ services:
       METRICS_LISTEN: 0.0.0.0:2019
       METRICS_SOCK: /run/caddy-admin/admin.sock
     ports:
-      - "127.0.0.1:19465:8447"
+      - "127.0.0.1:19464:8447"
       - "127.0.0.1:2019:2019"
     volumes:
       - ./defense/edge/waf.py:/opt/axis/waf.py:ro
@@ -101,7 +99,7 @@ services:
       - ./.local/edge/tls.key:/run/axis/tls.key:ro
       - caddy_admin:/run/caddy-admin:ro
     healthcheck:
-      test: ["CMD", "python", "-c", "import socket,ssl; ctx=ssl._create_unverified_context(); raw=socket.create_connection(('127.0.0.1',8447),3); tls=ctx.wrap_socket(raw); tls.sendall(b'GET /waf/live HTTP/1.0\\r\\n\\r\\n'); data=tls.recv(128); raise SystemExit(0 if b' 200 ' in data else 1)"]
+      test: ["CMD", "python", "-c", "import socket,ssl; ctx=ssl.create_default_context(cafile='/run/axis/ca.crt'); raw=socket.create_connection(('127.0.0.1',8447),3); tls=ctx.wrap_socket(raw,server_hostname='localhost'); tls.sendall(b'GET /waf/live HTTP/1.0\\r\\n\\r\\n'); data=tls.recv(128); raise SystemExit(0 if b' 200 ' in data else 1)"]
       interval: 5s
       timeout: 4s
       retries: 12
@@ -149,7 +147,7 @@ services:
 
   acl-allow:
     profiles: ["demo"]
-    image: caddy:2.10.2-alpine@sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d
+    image: python:3.12-alpine
     entrypoint: ["sleep", "infinity"]
     restart: "no"
     mem_limit: 32m
@@ -161,7 +159,7 @@ services:
 
   acl-deny:
     profiles: ["demo"]
-    image: caddy:2.10.2-alpine@sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d
+    image: python:3.12-alpine
     entrypoint: ["sleep", "infinity"]
     restart: "no"
     mem_limit: 32m

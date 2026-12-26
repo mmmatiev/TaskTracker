@@ -4,7 +4,7 @@
 
 Секреты приложения пишет `deploy/defense/prepare.sh` в `deploy/defense/.local`. Журналы — в `deploy/defense/logs/.local`. Оба каталога в `.gitignore`. Это учебные ключи, не ключи продакшена и не копия Daily.
 
-Вход Web — только `127.0.0.1:19464`. Новые порты хоста тоже только на loopback. Метрики наружу не публикуются.
+Общий вход WAF для Web, API и MCP с лимитом 10 запросов в минуту на IP — только `127.0.0.1:19464`. Новые порты хоста тоже только на loopback. Метрики наружу не публикуются.
 
 Статусы [матрицы](../../docs/03-defense-matrix.md) и границы [локальной проверки](../../docs/audit/README.md) ведутся отдельно от готовности конфигурации. Успешные `check.sh` и `run.sh config` подтверждают модель Compose. Для зачёта требуется живой показ каждого сценария.
 
@@ -101,7 +101,7 @@ docker compose -p axis-defense \
 | 5 | `./defense/ha/scripts/demo-pg-failover.sh`, `./defense/ha/scripts/demo-mq-failover.sh`, `./defense/ha/scripts/backup.sh` | На отдельном стенде [HA](ha/README.md). Допуск вручную во втором терминале после сверки прав |
 | 6 | `run.sh up` уже передаёт `--scale core=2`. Останов одной реплики — командами edge | [edge/README](edge/README.md) |
 | 7 | Сценарии ACL, TLS и ротации — каталог edge | `./defense/edge/demo.sh`, `./defense/edge/tls-rotate.sh` |
-| 8 | Тот же показ edge: лимит, метод, размер | WAF слушает loopback `127.0.0.1:19465` |
+| 8 | Тот же показ edge: лимит, метод, размер | Единый вход `127.0.0.1:19464` |
 | 9 | После `run.sh full` открыть `http://127.0.0.1:3000` и `http://127.0.0.1:9090` | Логин Grafana `axis`. Пароль — отдельный файл `deploy/defense/.local/grafana/admin.password`, скрипт его не печатает |
 | 10 | `sh deploy/defense/run.sh full graylog`, затем отдельно `elk` и `splunk` | Поиск и пороги: `./defense/logs/demo.sh all` |
 

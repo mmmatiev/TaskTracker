@@ -156,20 +156,6 @@ def method_blocked(method, path):
     return path == "/api/v1/today" and method not in ("GET", "HEAD")
 
 
-def json_command(method, path, content_type):
-    if not (path == "/mcp" or path == "/api/v1" or path.startswith("/api/v1/")):
-        return False
-    if method in ("POST", "PUT", "PATCH", "DELETE"):
-        return True
-    return content_type.lower().split(";", 1)[0].strip() == "application/json"
-
-
-def size_blocked(method, path, content_type, length, max_bytes=MAX_BYTES):
-    if length is None or not json_command(method, path, content_type):
-        return False
-    return length > max_bytes
-
-
 def log_event(rule, action, status, peer, method, path, upstream):
     print(
         json.dumps(
@@ -312,7 +298,7 @@ def handle_connection(conn, peer):
         log_event("headers", "block", 400, peer, "", "", False)
         return
     path = target.split("?", 1)[0]
-    if path == "/waf/live":
+    if path == "/waf/live" and peer == "127.0.0.1":
         conn.sendall(
             b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 3\r\nConnection: close\r\n\r\nok\n"
         )
@@ -325,38 +311,30 @@ def handle_connection(conn, peer):
         send_block(conn, 403, "method")
         log_event("method", "block", 403, peer, method, path, False)
         return
-    content_type = header_values(headers, "content-type")
-    content_type = content_type[0] if content_type else ""
     try:
         length = content_length(headers)
     except ValueError:
         send_block(conn, 400, "size")
         log_event("size", "block", 400, peer, method, path, False)
         return
-    if any("chunked" in value.lower() for value in header_values(headers, "transfer-encoding")):
+    if header_values(headers, "transfer-encoding"):
         send_block(conn, 411, "size")
         log_event("size", "block", 411, peer, method, path, False)
         return
-    if size_blocked(method, path, content_type, length):
+    if length is not None and length > MAX_BYTES:
         send_block(conn, 413, "size")
         log_event("size", "block", 413, peer, method, path, False)
         return
-    if length is None:
-        if method in ("POST", "PUT", "PATCH", "DELETE"):
-            body = read_exact(conn, rest, MAX_BYTES + 1)
-            if len(body) > MAX_BYTES and json_command(method, path, content_type):
-                send_block(conn, 413, "size")
-                log_event("size", "block", 413, peer, method, path, False)
-                return
-        else:
-            body = b""
-    else:
-        body = read_exact(conn, rest, length)
-        if len(body) < length:
-            send_block(conn, 400, "size")
-            log_event("size", "block", 400, peer, method, path, False)
-            return
-        body = body[:length]
+    if length is None and method in ("POST", "PUT", "PATCH"):
+        send_block(conn, 411, "size")
+        log_event("size", "block", 411, peer, method, path, False)
+        return
+    length = length or 0
+    body = read_exact(conn, rest, length)
+    if len(body) != length:
+        send_block(conn, 400, "size")
+        log_event("size", "block", 400, peer, method, path, False)
+        return
     with RATE_LOCK:
         if not rate_ok(RATE, peer, time.monotonic()):
             send_block(conn, 429, "rate")
@@ -434,15 +412,17 @@ def serve_metrics():
     ThreadingHTTPServer((host, int(port)), MetricsHandler).serve_forever()
 
 
-def safe_handle(conn, peer):
+def safe_handle(raw, peer, context):
     try:
-        conn.settimeout(30)
-        handle_connection(conn, peer)
+        raw.settimeout(10)
+        with context.wrap_socket(raw, server_side=True) as conn:
+            conn.settimeout(30)
+            handle_connection(conn, peer)
     except Exception as exc:
         log_event("internal", "error", 500, peer, "", type(exc).__name__, False)
     finally:
         try:
-            conn.close()
+            raw.close()
         except OSError:
             pass
 
@@ -459,12 +439,7 @@ def serve_waf():
     print(json.dumps({"component": "waf", "listen": LISTEN, "metrics": METRICS_LISTEN}), flush=True)
     while True:
         raw, addr = server.accept()
-        try:
-            tls = context.wrap_socket(raw, server_side=True)
-        except ssl.SSLError:
-            raw.close()
-            continue
-        threading.Thread(target=safe_handle, args=(tls, addr[0]), daemon=True).start()
+        threading.Thread(target=safe_handle, args=(raw, addr[0], context), daemon=True).start()
 
 
 def self_test():
@@ -495,9 +470,6 @@ def self_test():
     assert method_blocked("POST", "/api/v1/today")
     assert not method_blocked("GET", "/api/v1/today")
     assert not method_blocked("POST", "/api/v1/tasks")
-    assert size_blocked("POST", "/api/v1/tasks", "application/json", 1048577)
-    assert not size_blocked("POST", "/api/v1/tasks", "application/json", 1048576)
-    assert not size_blocked("GET", "/", "", 1048577)
     table = {}
     for _ in range(10):
         assert rate_ok(table, "10.0.0.1", 1000.0, 10, 60)

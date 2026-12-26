@@ -1,5 +1,6 @@
 """Owner planning smoke scenarios for a disposable database only."""
 
+import json
 import os
 import time
 import uuid
@@ -7,7 +8,42 @@ from datetime import date, timedelta
 from urllib.parse import urlencode
 
 from access import call
-from smoke import compose, readiness, require
+from smoke import compose, execute, readiness, require
+
+
+def replay_expansion(series_id, second_date):
+    """Recalculate the same job after edits. The initial delivery used the real broker."""
+    retrieve = """
+import json, sys
+from axis_core.db import connection
+from axis_core.series_queue import _body
+with connection() as conn:
+    job = conn.execute('''SELECT o.* FROM outbox_event o
+        JOIN series_window w ON w.id=o.window_id
+        JOIN inbox_event i ON i.event_id=o.id AND i.window_id=w.id
+        WHERE w.series_id=%s AND w.from_date<=%s AND w.until_date>%s AND i.outcome='applied' ''',
+        json.load(sys.stdin)).fetchone()
+    print(json.dumps(_body(job)))
+"""
+    expand = """
+import json, sys
+from axis_worker.messages import expanded_message, validate_job
+print(json.dumps(expanded_message(validate_job(json.load(sys.stdin)))))
+"""
+    apply = """
+import json, sys
+from axis_core.series_queue import _apply
+print(_apply(json.load(sys.stdin)))
+"""
+    params = json.dumps([series_id, second_date, second_date])
+    job = execute("core", "python", "-c", retrieve, stdin=params)
+    result = execute("worker", "python", "-c", expand, stdin=job)
+    request, response = json.loads(job), json.loads(result)
+    require(response["causation_id"] == request["event_id"], "wrong original job")
+    require(response["correlation_id"] == request["correlation_id"], "wrong correlation")
+    require(second_date in response["payload"]["dates"], "wrong expansion window")
+    outcome = execute("core", "python", "-c", apply, stdin=result)
+    require(outcome.strip() == "duplicate", "replayed result was not deduplicated")
 
 
 def exercise(cookie, csrf, session):
@@ -144,7 +180,17 @@ def exercise(cookie, csrf, session):
         path + "/checklist/" + one["id"],
         {"expected_version": changed["version"], "patch": {"checked": True}},
     )
+    replay_expansion(first["series_id"], second["series_local_date"])
     send("GET", "/calendar?" + urlencode(params))
+    repeated = send("GET", "/tasks?" + urlencode({"q": title, "limit": 100}))["items"]
+    require(
+        sorted(row["id"] for row in repeated) == sorted([first["id"], other["id"]]),
+        "occurrences changed after replay",
+    )
+    require(
+        send("GET", other_path)["series_local_date"] == second["series_local_date"],
+        "neighbour occurrence date changed",
+    )
     require(send("GET", path)["series_local_date"] == day_str, "lost original date")
     require(send("GET", path)["plan_date"] == changed["plan_date"], "override lost")
     require(send("GET", path + "/checklist")["items"][0]["checked"], "own check lost")

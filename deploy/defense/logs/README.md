@@ -64,7 +64,7 @@ GELF TCP/TLS `12201`, MongoDB `27017`, Data Node `8999` и `9200`, Elasticsearch
 
 ## Демонстрация
 
-`./defense/logs/demo.sh all` пишет различимые события узлов A–D, две минуты отказов `core-1` по меткам времени, восстановление, пять отказов `demo-owner` за минуту и учебную строку с `fixture-secret-value`. Затем печатает решения `core_check_down_2m`, `core_check_recovered` и `auth_failure_5_per_minute`. Очистка: `./defense/logs/demo.sh clean`.
+`./defense/logs/demo.sh all` пишет различимые события узлов A–D, две минуты отказов `core-1` по меткам времени, восстановление, пять отказов `demo-owner` за минуту и учебную строку с `fixture-secret-value`. Затем печатает решения `core_check_down_2m`, `core_check_recovered` и `auth_failure_5_per_minute`. Очистка тестового inbox выполняется командой `./defense/logs/demo.sh clean`. Для отдельной проверки фильтра запустите `lua5.4 tests/check_redaction.lua` из корня проекта. Она выполняет файл фильтра с тем же списком полей, не запуская Fluent Bit.
 
 На запущенном профиле те же файлы забирает Fluent Bit, фильтр `fluent-bit/redact.lua` вырезает пароли, токены и закрытые ключи, помечает запись `axis_collected` и отбрасывает уже пересланные строки с этим признаком. `alert-watcher` шлёт белый список полей на приёмник и пишет копию в `inbox/D/watcher-sent.jsonl`, чтобы уведомление тоже попало в активный профиль.
 
@@ -73,7 +73,7 @@ GELF TCP/TLS `12201`, MongoDB `27017`, Data Node `8999` и `9200`, Elasticsearch
 - Graylog: `service:haproxy`, `service:core`, `rule:core_check_down_2m`, `account:demo-owner`. Вход `https://127.0.0.1:19000`, пользователь `admin`, пароль из `.local/graylog.password`.
 - ELK: индекс `axis-logs-*` в Kibana `https://127.0.0.1:15601`. Учётная запись `elastic`, пароль `ELASTIC_PASSWORD` из `.local/env`.
 - Splunk: `index=main sourcetype=axis:log` на `https://127.0.0.1:18000`.
-- Приёмник: `curl -sk --cacert defense/logs/.local/certs/ca.crt https://127.0.0.1:9444/received`.
+- Приёмник: `curl -fsS --cacert defense/logs/.local/certs/ca.crt https://127.0.0.1:9444/received`.
 
 CA в системное хранилище не устанавливается. Для curl указать `defense/logs/.local/certs/ca.crt`.
 
@@ -89,7 +89,7 @@ Splunk — образ `splunk/splunk:9.4`. В файле нет `SPLUNK_START_AR
 
 ## Границы этой копии
 
-Синтаксис shell и Python и `docker compose config` трёх профилей в этой копии не запускались. Контейнеры не запускались, образы не скачивались, дайджесты образов журналов не зафиксированы. Закрепить дайджесты перед стендом. Общий порядок — [deploy/defense/README.md](../README.md).
+В 3.9 прошли проверки конфигурации трёх профилей, Python и Lua на синтетических строках, доставка трёх тестовых уведомлений по HTTPS из alert-watcher в alert-receiver. Проверка готовности приёмника использует локальный CA. Образы журналов не закреплены по дайджестам. Закрепить дайджесты перед стендом. Общий порядок — [deploy/defense/README.md](../README.md).
 
 Не проверено живое создание индекса Graylog, приём HEC Splunk и запись в Elasticsearch. Ротация индексов остаётся настройкой профиля на объём тестового дня. Память учебного профиля уменьшена (`mem_limit`, куча Graylog 512 МБ) и может не хватить на узле D вместе с Prometheus и Grafana: их контейнеры в этот каталог не входят.
 

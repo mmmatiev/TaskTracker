@@ -54,7 +54,7 @@ services:
           "CMD",
           "python",
           "-c",
-          "import ssl,urllib.request; c=ssl._create_unverified_context(); urllib.request.urlopen('https://127.0.0.1:9444/health', context=c, timeout=3).read()",
+          "import ssl,urllib.request; c=ssl.create_default_context(cafile='/certs/ca.crt'); urllib.request.urlopen('https://127.0.0.1:9444/health', context=c, timeout=3).read()",
         ]
       interval: 10s
       timeout: 4s

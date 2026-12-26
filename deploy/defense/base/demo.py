@@ -5,9 +5,10 @@
   python3 deploy/defense/base/demo.py hello
 Нужен стенд sh deploy/defense/run.sh up: те же файлы Compose, последним defense/wire.yaml.
 Вход https://localhost:19464, CA deploy/defense/.local/ca.crt. Daily deploy/.local не используется.
-Для входа задайте AXIS_OWNER_LOGIN и AXIS_OWNER_PASSWORD. Пароль не печатается.
+Задайте AXIS_OWNER_LOGIN. Пароль запрашивается в терминале или читается из AXIS_OWNER_PASSWORD.
 """
 
+import getpass
 import json
 import os
 import ssl
@@ -98,6 +99,8 @@ def https(method, path, body=None, cookie="", csrf=""):
 def owner_env():
     login = os.environ.get("AXIS_OWNER_LOGIN", "")
     password = os.environ.get("AXIS_OWNER_PASSWORD", "")
+    if login and not password and sys.stdin.isatty():
+        password = getpass.getpass("Пароль учебного владельца: ")
     if not login or not password:
         raise SystemExit("Задайте AXIS_OWNER_LOGIN и AXIS_OWNER_PASSWORD в окружении процесса.")
     return login, password
@@ -151,8 +154,7 @@ conn = psycopg.connect(
     sslmode="verify-full", sslrootcert="/run/axis/ca.crt", connect_timeout=5, autocommit=True,
 )
 with conn.cursor() as cur:
-    cur.execute("CREATE TABLE IF NOT EXISTS defense_probe (id integer PRIMARY KEY, note text NOT NULL)")
-    cur.execute("DELETE FROM defense_probe")
+    cur.execute("CREATE TEMP TABLE defense_probe (id integer PRIMARY KEY, note text NOT NULL)")
     cur.execute("INSERT INTO defense_probe (id, note) VALUES (1, 'probe')")
     print("INSERT", cur.rowcount)
     cur.execute("SELECT id, note FROM defense_probe")
@@ -223,6 +225,8 @@ def cmd_redis():
     print("keyspace_hits_after", hits(after))
     if not keys:
         raise SystemExit("Ключ карточки в Redis не появился.")
+    if hits(before) is None or hits(after) is None or hits(after) <= hits(before):
+        raise SystemExit("Не зафиксировано попадание в Redis.")
     print("REDIS_OK")
 
 
@@ -245,7 +249,7 @@ def cmd_series():
         "end_date": (day + timedelta(days=14)).isoformat(),
         "timezone": "UTC",
     }
-    call(
+    result = call(
         "POST",
         "/api/v1/tasks/" + task["id"] + "/series",
         cookie,
@@ -253,6 +257,7 @@ def cmd_series():
         {"expected_version": task["version"], "rule": rule},
         201,
     )
+    series_id = uuid.UUID(result["series"]["id"])
     import time
 
     ready = False
@@ -271,13 +276,20 @@ def cmd_series():
             "-c",
             "SELECT o.id::text || ' ' || o.correlation_id::text || ' ' || o.status || ' ' || "
             "COALESCE(i.event_id::text, '-') || ' ' || COALESCE(i.outcome, '-') "
-            "FROM outbox_event o LEFT JOIN inbox_event i ON i.event_id = o.id "
-            "WHERE o.routing_key = 'series.expand' ORDER BY o.occurred_at DESC LIMIT 1",
+            "FROM outbox_event o JOIN series_window w ON w.id = o.window_id "
+            "LEFT JOIN inbox_event i ON i.event_id = o.id AND i.window_id = w.id "
+            f"WHERE o.routing_key = 'series.expand' AND w.series_id = '{series_id}' "
+            "ORDER BY o.occurred_at LIMIT 1",
         )
         line = query.stdout.strip()
         print("trace", line)
         parts = line.split()
-        if len(parts) == 5 and parts[0] == parts[3] and parts[4] == "applied":
+        if (
+            len(parts) == 5
+            and parts[0] == parts[3]
+            and parts[2] == "sent"
+            and parts[4] == "applied"
+        ):
             ready = True
             print("correlation_id", parts[1])
             print("job_event_id", parts[0])
@@ -290,6 +302,8 @@ def cmd_series():
         "rabbitmq",
         "rabbitmqctl",
         "list_queues",
+        "-p",
+        "axis",
         "--quiet",
         "name",
         "messages",
@@ -369,6 +383,11 @@ with connection() as conn:
 
 
 def cmd_rights():
+    def expect(label, observed, expected):
+        print(label, observed)
+        if observed != expected:
+            raise SystemExit(f"{label}: ожидалось {expected}, получено {observed}")
+
     cookie, csrf = login()
     project_is_defense()
     project = call(
@@ -400,8 +419,8 @@ def cmd_rights():
         {"name": "Executor " + uuid.uuid4().hex[:8], "role": "executor"},
         201,
     )
-    print("viewer_before", core_can_read(viewer["id"], project["id"]))
-    print("executor_before", core_can_read(executor["id"], project["id"]))
+    expect("viewer_before", core_can_read(viewer["id"], project["id"]), "ALLOW")
+    expect("executor_before", core_can_read(executor["id"], project["id"]), "DENY")
     opened = call(
         "PATCH",
         "/api/v1/agents/" + executor["id"],
@@ -409,7 +428,7 @@ def cmd_rights():
         csrf,
         {"expected_version": executor["version"], "patch": {"grants": [allow]}},
     )
-    print("executor_allowed", core_can_read(executor["id"], project["id"]))
+    expect("executor_allowed", core_can_read(executor["id"], project["id"]), "ALLOW")
     closed = call(
         "PATCH",
         "/api/v1/agents/" + executor["id"],
@@ -417,7 +436,7 @@ def cmd_rights():
         csrf,
         {"expected_version": opened["version"], "patch": {"grants": []}},
     )
-    print("executor_denied", core_can_read(executor["id"], project["id"]))
+    expect("executor_denied", core_can_read(executor["id"], project["id"]), "DENY")
     issued = call(
         "POST",
         "/api/v1/agents/" + viewer["id"] + "/token",
@@ -426,7 +445,7 @@ def cmd_rights():
         {"expected_version": viewer["version"]},
     )
     secret = issued["secret"]
-    print("token_read", token_status(secret))
+    expect("token_read", token_status(secret), "200")
     call(
         "DELETE",
         "/api/v1/agents/" + viewer["id"] + "/token",
@@ -434,7 +453,7 @@ def cmd_rights():
         csrf,
         {"expected_version": issued["agent_version"]},
     )
-    print("token_revoked", token_status(secret))
+    expect("token_revoked", token_status(secret), "401")
     if closed["version"] <= opened["version"]:
         raise SystemExit("Версия агента не выросла после смены прав.")
     print("RIGHTS_OK")

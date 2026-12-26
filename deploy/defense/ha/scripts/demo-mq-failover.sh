@@ -39,8 +39,12 @@ printf '%s\n' "$health" | grep -q ' 200 ' || {
   echo "Прокси очереди не видит большинство из двух узлов." >&2
   exit 1
 }
-newleader=$(compose exec -T "$survivor" gosu rabbitmq rabbitmqctl list_queues -p axis name leader | awk '$1=="jobs" {print $2}')
+newleader=$(compose exec -T "$survivor" gosu rabbitmq rabbitmqctl list_queues -p axis name leader type | awk '$1=="jobs" && $3=="quorum" {print $2}')
 echo "Лидер jobs после аварии: ${newleader}"
+case "$newleader" in
+  rabbit@mq1|rabbit@mq2|rabbit@mq3) ;;
+  *) echo "Нет подтверждённого лидера кворумной очереди jobs." >&2; exit 1 ;;
+esac
 if [ "$newleader" = "$leader" ]; then
   echo "Лидер jobs не сменился." >&2
   exit 1

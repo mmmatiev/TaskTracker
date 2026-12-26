@@ -98,7 +98,7 @@ docker compose -p axis-defense \
 | 2 | `python3 defense/base/demo.py hello` и `sh defense/run.sh ps` | hello-world и четыре процесса плюс зависимости |
 | 3 | `python3 defense/base/demo.py crud`, затем `sql`, `redis`, `series` | `series` ждёт один контейнер `core`, не `--scale core=2` |
 | 4 | `python3 defense/base/firewall.py --sample` | `--render` и `--demo` читают живой проект и для `--demo` нужен root. В `check.sh` их нет |
-| 5 | `./defense/ha/scripts/demo-pg-failover.sh`, `./defense/ha/scripts/demo-mq-failover.sh`, `./defense/ha/scripts/backup.sh` | Только после `run.sh full`. Допуск: `./defense/ha/scripts/admit.sh` |
+| 5 | `./defense/ha/scripts/demo-pg-failover.sh`, `./defense/ha/scripts/demo-mq-failover.sh`, `./defense/ha/scripts/backup.sh` | На отдельном стенде [HA](ha/README.md). Допуск вручную во втором терминале после сверки прав |
 | 6 | `run.sh up` уже передаёт `--scale core=2`. Останов одной реплики — командами edge | [edge/README](edge/README.md) |
 | 7 | Сценарии ACL, TLS и ротации — каталог edge | `./defense/edge/demo.sh`, `./defense/edge/tls-rotate.sh` |
 | 8 | Тот же показ edge: лимит, метод, размер | WAF слушает loopback `127.0.0.1:19465` |

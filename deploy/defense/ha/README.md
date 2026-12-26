@@ -1,6 +1,6 @@
 # Этап 5. Отказоустойчивые PostgreSQL и RabbitMQ
 
-Наложение `deploy/defense/ha/compose.yaml` на `deploy/compose.yaml`. Запуск только из каталога `deploy`, проект Compose **`axis-defense`**. Клиенты Core и Worker не меняются: DNS-имена `postgres` и `rabbitmq`, TLS `verify-full` / проверка имени сервера, пользователи `axis_core` и `axis_worker`.
+Наложения `defense/base/compose.yaml` и `defense/ha/compose.yaml` на `deploy/compose.yaml`. Запуск только из каталога `deploy`, проект Compose **`axis-defense`**. Клиенты Core и Worker не меняются: DNS-имена `postgres` и `rabbitmq`, TLS `verify-full` / проверка имени сервера, пользователи `axis_core` и `axis_worker`.
 
 Сервис `postgres` — это dbproxy HAProxy. Сервис `rabbitmq` — TCP-прокси кворумного кластера. Узлы: `pg1`, `pg2`, `mq1`, `mq2`, `mq3`. Координация PostgreSQL: Patroni и три члена etcd.
 
@@ -8,7 +8,7 @@
 
 | Путь | Роль |
 |---|---|
-| `deploy/defense/ha/compose.yaml` | Наложение. Подключать вторым файлом |
+| `deploy/defense/ha/compose.yaml` | Наложение. Подключать после base |
 | `deploy/defense/ha/postgres/` | Patroni, первичный `axis_core`, допуск |
 | `deploy/defense/ha/etcd/` | Три члена etcd только во внутренней сети |
 | `deploy/defense/ha/haproxy/` | dbproxy и прокси очереди |
@@ -63,14 +63,16 @@ RabbitMQ: три узла, очереди `jobs`, `results`, retry и DLQ — qu
 
 ## Команды демонстрации
 
-Стенд уже поднят командами выше. Каталог — `deploy`. Скрипты отказываются работать, если проект не `axis-defense`, и останавливают только `pg1`/`pg2`/`mq1`/`mq2`/`mq3` этого проекта.
+Используйте стенд из раздела выше. При открытии нового терминала повторите три команды `export` из начала инструкции. Для показа используйте только синтетические данные. Каталог — `deploy`. Скрипты отказываются работать, если проект не `axis-defense`, и останавливают только `pg1`/`pg2`/`mq1`/`mq2`/`mq3` этого проекта.
 
 ```sh
 ./defense/ha/scripts/demo-pg-failover.sh
 ./defense/ha/scripts/demo-mq-failover.sh
 ```
 
-Авария PostgreSQL: маркер в `ha_marker`, `SIGKILL` текущего primary, ожидание нового primary, отказ чтения через прокси до допуска, `admit.sh`, чтение маркера с `sslmode=verify-full` и именем `postgres`. Скрипт печатает `promotion_seconds` и `access_seconds`. Вернуть убитый узел: команда `start`, которую печатает скрипт. Patroni должен присоединить его как реплику, не как второй кластер.
+Перед аварией PostgreSQL скрипт проверяет поток WAL, записывает уникальный маркер и проверяет его чтение через прокси с TLS от имени `axis_core`. После остановки primary скрипт ждёт новую роль, проверяет паузу и печатает `promotion_seconds`. Он **не допускает новый primary автоматически**.
+
+В течение пяти минут во втором терминале проверьте новую роль и пройдите [регламент сверки доступа](../../../docs/03-operations.md#допуск-после-смены-основной-бд). Только после этого выполните из `deploy` команду `./defense/ha/scripts/admit.sh`. Тайм-аут завершает измерение без автоматического допуска. Если проверка займёт дольше, закончите её перед допуском и измерьте восстановление вручную. После открытия прокси скрипт сверяет маркер и выводит `access_seconds`, включая время работы оператора. При несовпадении отметьте потерю записи. Запустите остановленный узел напечатанной командой и проверьте возврат в `Replica / streaming`.
 
 Авария очереди: найти лидера `jobs`, убить только его контейнер, показать новый лидер и ответ прокси `200` при двух живых узлах. Сообщение приложения скрипт не публикует: очереди `jobs` и `results` заняты Core и Worker.
 
@@ -78,7 +80,7 @@ RabbitMQ: три узла, очереди `jobs`, `results`, retry и DLQ — qu
 
 ```sh
 ./defense/ha/scripts/backup.sh
-primary=pg2
+primary=pg2  # пример, замените на текущего лидера Patroni
 point="axis_$(date +%s)"
 docker compose exec -T "$primary" psql -U axis_admin -d axis -v ON_ERROR_STOP=1 \
   -c "SELECT pg_create_restore_point('$point')" -c "SELECT pg_switch_wal()"

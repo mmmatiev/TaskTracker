@@ -219,6 +219,8 @@ Core сохраняет прошлые, пропущенные, завершён
 
 ## 5. Календарь, занятость, «Сегодня»
 
+В ответе владельцу на `GET /calendar` интервал `task_plan` со связанной задачей также содержит `task_status` и `task_version`. Для завершения или возврата задачи клиент передаёт показанную версию задачи. При конфликте версии нужно перечитать расписание. В `/calendar/busy` этих полей нет.
+
 В коде есть чтение календаря, занятости и свободных окон, а также создание, чтение, правка и освобождение интервала. `GET /today`, `GET /attention`, привязка резерва проверки и `/decisions` остаются контрактом без маршрута в Core.
 
 `Interval = {id, version, participant_id, kind:event|block|task_plan|review, state:active|released, title:string|null, description_md:string|null, start_at,end_at,timezone, task_id:UUID|null, assignment_id:UUID|null, attempt_id:UUID|null, result_version_id:UUID|null, review_binding_state:provisional|bound|needs_confirmation|finished|null, pending_attempt_id:UUID|null, pending_result_version_id:UUID|null, released_at:datetime|null, created_at, updated_at}`.

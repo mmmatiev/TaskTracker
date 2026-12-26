@@ -50,16 +50,18 @@ def validate_job(document):
             "payload",
         ],
     )
-    if document["type"] != "series.expand" or document["schema_version"] != 1:
+    version = document["schema_version"]
+    if document["type"] != "series.expand" or type(version) is not int or version != 1:
         raise ValueError("schema")
     _uuid(document["event_id"])
     _uuid(document["correlation_id"])
     _uuid(document["causation_id"])
     occurred = document["occurred_at"]
-    if not isinstance(occurred, str) or not (
-        occurred.endswith("Z") or len(occurred) >= 6 and occurred[-6] in "+-"
+    if not isinstance(occurred, str) or not re.fullmatch(
+        r"\d{4}-\d\d-\d\d[Tt]\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)", occurred
     ):
         raise ValueError("occurred_at")
+    datetime.fromisoformat(occurred.replace("Z", "+00:00"))
     payload = document["payload"]
     if not isinstance(payload, dict):
         raise ValueError("payload")
@@ -102,10 +104,13 @@ def validate_job(document):
     except ZoneInfoNotFoundError as exc:
         raise ValueError("timezone") from exc
     skips = payload["skip_dates"]
-    if not isinstance(skips, list) or len(skips) > 31 or len(set(skips)) != len(skips):
+    if not isinstance(skips, list) or len(skips) > 31:
         raise ValueError("skip_dates")
     for item in skips:
-        _date_text(item)
+        if not payload["from_date"] <= _date_text(item) < payload["until_date"]:
+            raise ValueError("skip_dates")
+    if len(set(skips)) != len(skips):
+        raise ValueError("skip_dates")
     if frequency == "weekly":
         days = payload["weekdays"]
         if (

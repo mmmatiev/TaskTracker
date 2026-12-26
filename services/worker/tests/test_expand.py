@@ -29,6 +29,21 @@ JOB = {
 
 
 class ExpandTests(unittest.TestCase):
+    def test_requires_valid_occurrence_with_offset(self):
+        for stamp in ("Z", "2026-02-30T00:00:00Z", "2026-12-19T12:00:00+02:61", "2026-12-19"):
+            with self.assertRaises(ValueError):
+                validate_job(dict(JOB, occurred_at=stamp))
+        validate_job(dict(JOB, occurred_at="2026-12-19T12:00:00.001+03:00"))
+
+    def test_rejects_non_integer_schema_and_skips_outside_window(self):
+        for version in (True, 1.0, "1"):
+            with self.assertRaises(ValueError):
+                validate_job(dict(JOB, schema_version=version))
+        for day in ("2026-12-20", "2026-12-28", []):
+            with self.assertRaises(ValueError):
+                validate_job(dict(JOB, payload=dict(JOB["payload"], skip_dates=[day])))
+        validate_job(dict(JOB, payload=dict(JOB["payload"], skip_dates=["2026-12-21"])))
+
     def test_published_week_keeps_monday_and_friday(self):
         dates = expand_dates(
             "weekly",

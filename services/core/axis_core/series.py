@@ -117,10 +117,12 @@ def _merge_template(current, patch, actor_id):
             {"url": item["url"], **({"label": item["label"]} if item.get("label") else {})}
             for item in parsed
         ]
-    if merged["project_id"] is None:
+    if "section_id" not in patch and merged["project_id"] != current.get("project_id"):
         merged["section_id"] = None
-    elif merged["section_id"] is not None and "section_id" in patch and patch["project_id"] is None:
-        fail(422, "VALIDATION_ERROR")
+    if merged["project_id"] is None:
+        if patch.get("section_id") is not None:
+            fail(422, "VALIDATION_ERROR")
+        merged["section_id"] = None
     return _store_template(merged)
 
 

@@ -38,6 +38,9 @@ import {
 import type { ApiError, Session, Settings, Task } from "./types";
 
 export type CalendarViewProps = {
+  onToggleTask: (
+    task: Pick<Task, "id" | "version" | "status" | "title">,
+  ) => void;
   session: Session;
   settings: Settings;
   day: string;
@@ -142,6 +145,7 @@ export function CalendarView({
   revision,
   planningTask,
   onPlanned,
+  onToggleTask,
 }: CalendarViewProps) {
   const zone = zoneOf(settings);
   const weekStart = weekStartOf(settings);
@@ -158,7 +162,6 @@ export function CalendarView({
   const [freeOpen, setFreeOpen] = useState(false);
   const [editor, setEditor] = useState<EditorState | null>(null);
   const [confirm, setConfirm] = useState<ConfirmState | null>(null);
-  const [doneIds, setDoneIds] = useState<Record<string, boolean>>({});
   const [preview, setPreview] = useState<{
     id: string;
     minutes: number;
@@ -538,26 +541,15 @@ export function CalendarView({
     }
   }
 
-  async function toggleTask(taskId: string) {
-    setError("");
-    try {
-      const fresh = await api<Task>(`/tasks/${taskId}`);
-      const done = fresh.status === "done";
-      await command(
-        `/tasks/${taskId}/lifecycle`,
-        "POST",
-        {
-          expected_version: fresh.version,
-          action: done ? "reopen" : "complete",
-        },
-        session.csrf_token,
-      );
-      setDoneIds((current) => ({ ...current, [taskId]: !done }));
-      setNotice(done ? "Задача снова в работе" : "Задача завершена");
-      await refresh();
-    } catch (reason) {
-      setError(message(reason));
-    }
+  function toggleTask(interval: Interval) {
+    if (!interval.task_id || !interval.task_version || !interval.task_status)
+      return;
+    onToggleTask({
+      id: interval.task_id,
+      version: interval.task_version,
+      status: interval.task_status,
+      title: interval.title || "Задача",
+    });
   }
 
   function onColumnClick(targetDay: string, event: MouseEvent<HTMLDivElement>) {
@@ -925,6 +917,7 @@ export function CalendarView({
                 const height = Math.max(22, (duration * HOUR) / 60 - 3);
                 const active = placed.interval.state === "active";
                 const taskId = placed.interval.task_id;
+                const done = placed.interval.task_status === "done";
                 return (
                   <div
                     key={placed.interval.id}
@@ -951,23 +944,28 @@ export function CalendarView({
                       width: placed.width,
                     }}
                   >
-                    {placed.interval.kind === "task_plan" && taskId ? (
+                    {active &&
+                    placed.interval.kind === "task_plan" &&
+                    taskId &&
+                    placed.interval.task_version &&
+                    placed.interval.task_status &&
+                    placed.interval.task_status !== "cancelled" ? (
                       <button
                         type="button"
                         className="cal-check"
                         role="checkbox"
-                        aria-checked={Boolean(doneIds[taskId])}
+                        aria-checked={done}
                         aria-label={
-                          (doneIds[taskId] ? "Вернуть в работу" : "Завершить") +
+                          (done ? "Вернуть в работу" : "Завершить") +
                           " · " +
                           (placed.interval.title || "Задача")
                         }
                         onClick={(event) => {
                           event.stopPropagation();
-                          void toggleTask(taskId);
+                          toggleTask(placed.interval);
                         }}
                       >
-                        {doneIds[taskId] ? "✓" : ""}
+                        {done ? "✓" : ""}
                       </button>
                     ) : null}
                     <button

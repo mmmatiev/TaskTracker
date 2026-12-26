@@ -1,6 +1,9 @@
 import unittest
 from datetime import date
 
+from fastapi import HTTPException
+
+from axis_core.series import _merge_template
 from axis_core.series_queue import backoff_seconds, retry_key
 from axis_core.series_rules import (
     emits_section,
@@ -26,6 +29,18 @@ WEEKLY = {
 
 
 class SeriesRuleTests(unittest.TestCase):
+    def test_section_patch_uses_existing_project(self):
+        template = {"title": "Plan", "priority": 2, "project_id": "project"}
+        merged = _merge_template(template, {"section_id": "section"}, None)
+        self.assertEqual((merged["project_id"], merged["section_id"]), ("project", "section"))
+        moved = _merge_template(merged, {"project_id": "other"}, None)
+        self.assertIsNone(moved["section_id"])
+        personal = _merge_template(merged, {"project_id": None}, None)
+        self.assertIsNone(personal["section_id"])
+        with self.assertRaises(HTTPException) as error:
+            _merge_template(personal, {"section_id": "section"}, None)
+        self.assertEqual(error.exception.status_code, 422)
+
     def test_weekly_example_skips_wednesday(self):
         rule = normalize_rule(WEEKLY)
         dates = expand_dates(

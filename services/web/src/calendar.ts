@@ -17,6 +17,8 @@ export type Interval = {
   end_at: string;
   timezone: string;
   task_id: string | null;
+  task_status?: Task["status"];
+  task_version?: number;
 };
 
 export type TimeRange = { start_at: string; end_at: string };

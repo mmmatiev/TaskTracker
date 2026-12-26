@@ -161,7 +161,7 @@ export function App() {
     section_id?: string | null;
   } | null>(null);
   const [parentChoice, setParentChoice] = useState<{
-    task: TaskSummary;
+    task: Pick<TaskSummary, "id" | "version" | "title">;
     children: TaskSummary[];
   } | null>(null);
   const [day, setDay] = useState("");
@@ -1113,7 +1113,9 @@ export function App() {
     return created;
   }
 
-  async function completeFromList(task: TaskSummary) {
+  async function toggleCompletion(
+    task: Pick<TaskSummary, "id" | "version" | "title" | "status">,
+  ) {
     if (task.status === "done" || task.status === "cancelled") {
       await command<Task>(
         "/tasks/" + task.id + "/lifecycle",
@@ -1326,7 +1328,7 @@ export function App() {
         })
       }
       onOpen={openTask}
-      onComplete={(task) => void run(() => completeFromList(task))}
+      onComplete={(task) => void run(() => toggleCompletion(task))}
       onToggle={(id) => {
         setCollapsed((current) => {
           const next = new Set(current);
@@ -2037,6 +2039,7 @@ export function App() {
             )}
             {panel === "today" && shownMode !== "list" && settings && (
               <CalendarView
+                onToggleTask={(task) => void run(() => toggleCompletion(task))}
                 session={session}
                 settings={settings}
                 revision={calendarRevision}

@@ -7,7 +7,7 @@ from datetime import date, timedelta
 from urllib.parse import urlencode
 
 from access import call
-from smoke import require
+from smoke import compose, readiness, require
 
 
 def exercise(cookie, csrf, session):
@@ -64,7 +64,17 @@ def exercise(cookie, csrf, session):
         "timezone": "UTC",
     }
     schedule = send("GET", "/calendar?" + urlencode(params))
-    require(any(i["id"] == plan["id"] for i in schedule["intervals"]), "missing plan")
+    shown = next(i for i in schedule["intervals"] if i["id"] == plan["id"])
+    require(shown["task_version"] == current["version"], "calendar task version")
+    lifecycle = path + "/lifecycle"
+    finish = {"expected_version": shown["task_version"], "action": "complete"}
+    send("POST", lifecycle, finish)
+    send("POST", lifecycle, finish, 409)
+    schedule = send("GET", "/calendar?" + urlencode(params))
+    done = next(i for i in schedule["intervals"] if i["id"] == plan["id"])
+    require(done["task_status"] == "done", "calendar lost completion")
+    send("POST", lifecycle, {"expected_version": done["task_version"], "action": "reopen"})
+    current = send("GET", path)
     busy = send("GET", "/calendar/busy?" + urlencode(params))
     require(
         len(busy["busy"]) == 1 and set(busy["busy"][0]) == {"start_at", "end_at"}, "busy privacy"
@@ -91,16 +101,23 @@ def exercise(cookie, csrf, session):
         "end_date": (day + timedelta(days=8)).isoformat(),
         "timezone": "UTC",
     }
-    send("POST", path + "/series", {"expected_version": current["version"], "rule": rule}, 201)
-    first = send("GET", path)
-    require(first["series_id"] and first["series_local_date"] == day_str, "first occurrence")
-    for _ in range(30):
+    try:
+        compose("stop", "rabbitmq")
+        readiness(failed="rabbitmq")
+        send("POST", path + "/series", {"expected_version": current["version"], "rule": rule}, 201)
+        first = send("GET", path)
+        require(first["series_id"] and first["series_local_date"] == day_str, "first occurrence")
+    finally:
+        compose("start", "rabbitmq")
+    readiness()
+    for _ in range(60):
         items = send("GET", "/tasks?" + urlencode({"q": title, "limit": 100}))["items"]
         if any(row["plan_date"] == (day + timedelta(days=7)).isoformat() for row in items):
             break
         time.sleep(1)
     else:
         raise AssertionError("Worker did not expand the next week")
+    require(len(items) == 2, "expected exactly two occurrences after broker recovery")
     other = next(row for row in items if row["id"] != first["id"])
     other_path = "/tasks/" + other["id"]
     second = send("GET", other_path)
@@ -130,6 +147,7 @@ def exercise(cookie, csrf, session):
     send("GET", "/calendar?" + urlencode(params))
     require(send("GET", path)["series_local_date"] == day_str, "lost original date")
     require(send("GET", path)["plan_date"] == changed["plan_date"], "override lost")
+    require(send("GET", path + "/checklist")["items"][0]["checked"], "own check lost")
     require(not send("GET", other_path + "/checklist")["items"][0]["checked"], "shared checklist")
     require(send("GET", other_path)["plan_date"] == second["plan_date"], "shared plan")
     print("Series expansion and independent occurrences OK")

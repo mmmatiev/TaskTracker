@@ -608,10 +608,13 @@ def get_calendar(
             conn, request, participant_id, from_at, until_at, timezone, limit, cursor, "calendar", 0
         )
         rows = conn.execute(
-            """SELECT * FROM calendar_interval
-               WHERE workspace_id=%s AND participant_id=%s
-                 AND starts_at < %s AND ends_at > %s
-               ORDER BY starts_at, id""",
+            """SELECT i.*, t.title AS task_title, t.status AS task_status, t.version AS task_version
+               FROM calendar_interval i
+               LEFT JOIN task t ON i.kind='task_plan' AND t.workspace_id=i.workspace_id
+                                 AND t.id=i.task_id
+               WHERE i.workspace_id=%s AND i.participant_id=%s
+                 AND i.starts_at < %s AND i.ends_at > %s
+               ORDER BY i.starts_at, i.id""",
             (ctx["user"]["workspace_id"], ctx["participant"]["id"], ctx["end"], ctx["start"]),
         ).fetchall()
         dates = covered_dates(ctx["start"], ctx["end"], ZoneInfo(ctx["display"]))
@@ -628,7 +631,12 @@ def get_calendar(
                    ORDER BY plan_date, id""",
                 (ctx["user"]["workspace_id"], ctx["participant"]["id"], dates),
             ).fetchall()
-        intervals = present_all(conn, rows)
+        intervals = []
+        for row in rows:
+            item = interval_dto(row, row["task_title"])
+            if row["task_version"] is not None:
+                item.update(task_status=row["task_status"], task_version=row["task_version"])
+            intervals.append(item)
         day_tasks = [summary_dto(row) for row in tasks]
         intervals, day_tasks = apply_calendar_cursor(intervals, day_tasks, ctx["position"])
         page_intervals, page_tasks, truncated, position = paginate_calendar(

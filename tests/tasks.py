@@ -78,6 +78,7 @@ INTERNAL = r"""
 import json, sys
 from uuid import UUID
 from fastapi import HTTPException
+from axis_core.cache import _client, task_key
 from axis_core.db import connection
 from axis_core.tasks import read_task, list_tasks
 
@@ -85,7 +86,11 @@ req = json.loads(sys.stdin.read())
 actor = UUID(req["actor_id"])
 try:
     with connection() as conn:
-        if req["kind"] == "list":
+        if req["kind"] == "cached":
+            row = conn.execute("SELECT workspace_id, id, version FROM task WHERE id=%s",
+                               (UUID(req["task_id"]),)).fetchone()
+            dto = bool(_client().exists(task_key(row["workspace_id"], row["id"], row["version"])))
+        elif req["kind"] == "list":
             dto = list_tasks(conn, actor)
         else:
             dto = read_task(conn, actor, UUID(req["task_id"]))
@@ -280,7 +285,17 @@ def catalog(send, get, command, fail, owner, cookie, csrf):
     require(inbox["id"] in ids_of(due_page), "due filter")
     assignee = page(get("/tasks?assignee_id=" + owner + "&limit=100"))
     require(inbox["id"] in ids_of(assignee), "assignee filter")
-    concurrent(cookie, csrf, inbox["id"], cleared["version"], tag)
+    history_path = "/tasks/" + inbox["id"] + "/history?limit=100"
+    before = page(get(history_path))
+    operation_id = concurrent(cookie, csrf, inbox["id"], cleared["version"], tag)
+    after = page(get(history_path))
+    require(not before["truncated"] and not after["truncated"], "N1 needs full fixture history")
+    require(len(after["items"]) == len(before["items"]) + 1, "N1 exactly one new event")
+    require(
+        [e["task_version"] for e in after["items"] if e["operation_id"] == operation_id]
+        == [cleared["version"] + 1],
+        "N1 winner history",
+    )
     reread = task_dto(get("/tasks/" + inbox["id"]))
     require(reread["version"] == cleared["version"] + 1, "one concurrent write")
     return {
@@ -330,6 +345,7 @@ def concurrent(cookie, csrf, task_id, version, tag):
     require(replay[0] == 200, "winner retry status")
     require(replay[1]["operation_id"] == winner[1]["operation_id"], "winner retry")
     require(replay[1]["data"]["version"] == winner[1]["data"]["version"], "retry keeps version")
+    return winner[1]["operation_id"]
 
 
 def raw_call(method, path, body, cookie, csrf, key=None):
@@ -1054,6 +1070,7 @@ def rights(send, get, command, fail, owner, ctx):
     page(owner_list)
     internal("read", str(uuid.uuid4()), visible["id"], expected=404)
 
+    internal("read", reader["id"], visible["id"])
     reader = get("/agents/" + reader["id"])
     reader = set_grants(
         command,
@@ -1063,6 +1080,7 @@ def rights(send, get, command, fail, owner, ctx):
             grant("read_task", "task", visible["id"], "deny"),
         ],
     )
+    require(internal("cached", owner, visible["id"]), "task cache cold after deny")
     internal("read", reader["id"], visible["id"], expected=404)
     denied_list = internal("list", reader["id"])
     require(visible["id"] not in {item["id"] for item in denied_list["items"]}, "deny hides task")

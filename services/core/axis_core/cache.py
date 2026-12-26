@@ -83,3 +83,12 @@ def set_json(key, value, ttl):
         _client().set(key, json.dumps(value, separators=(",", ":")), ex=ttl)
     except (redis.RedisError, ValueError, OSError):
         _mark_down()
+
+
+def drop():
+    """Delete Axis cache keys, including stale values. Leave unrelated Redis data."""
+    deleted = 0
+    client = _client()
+    for key in client.scan_iter(match="axis:v1:*", count=200):
+        deleted += int(client.delete(key) or 0)
+    return deleted

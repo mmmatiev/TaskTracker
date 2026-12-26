@@ -67,24 +67,34 @@ def initialize(login, password):
             return True
 
 
-def reset(password):
+def read_new_password():
+    password = getpass.getpass("Password: ")
+    if password != getpass.getpass("Repeat password: "):
+        raise ValueError("Passwords do not match")
+    return password
+
+
+def reset_credentials(conn, password):
     verifier = password_hash(password)
+    row = conn.execute("SELECT user_id FROM owner_credential FOR UPDATE").fetchone()
+    if not row:
+        raise ValueError("Owner does not exist")
+    owner = row["user_id"]
+    conn.execute(
+        "UPDATE owner_credential SET password_verifier=%s, changed_at=now() WHERE user_id=%s",
+        (verifier, owner),
+    )
+    conn.execute(
+        "UPDATE user_session SET revoked_at=now() WHERE user_id=%s AND revoked_at IS NULL",
+        (owner,),
+    )
+    audit(conn, owner, "owner_password_recovered")
+    return owner
+
+
+def reset(password):
     with connection() as conn:
-        with conn.cursor() as cur:
-            cur.execute("SELECT user_id FROM owner_credential FOR UPDATE")
-            row = cur.fetchone()
-            if not row:
-                raise ValueError("Owner does not exist")
-            owner = row["user_id"]
-            cur.execute(
-                "UPDATE owner_credential SET password_verifier=%s, changed_at=now() WHERE user_id=%s",
-                (verifier, owner),
-            )
-            cur.execute(
-                "UPDATE user_session SET revoked_at=now() WHERE user_id=%s AND revoked_at IS NULL",
-                (owner,),
-            )
-            audit(conn, owner, "owner_password_recovered")
+        reset_credentials(conn, password)
 
 
 def main():
@@ -94,9 +104,10 @@ def main():
     args = parser.parse_args()
     if args.action == "init" and not args.login:
         parser.error("init requires a login")
-    password = getpass.getpass("Password: ")
-    if password != getpass.getpass("Repeat password: "):
-        parser.error("Passwords do not match")
+    try:
+        password = read_new_password()
+    except ValueError as error:
+        parser.error(str(error))
     if args.action == "init":
         print(
             "Owner created"

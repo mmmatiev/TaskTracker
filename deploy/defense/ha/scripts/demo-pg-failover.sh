@@ -63,7 +63,7 @@ if read_marker "$other" >/dev/null 2>&1; then
   exit 1
 fi
 echo "promotion_seconds=$((promoted - start))"
-echo "Новый primary: $other. После сверки прав выполните в другом терминале из deploy ./defense/ha/scripts/admit.sh"
+echo "Новый primary: $other. В другом терминале пройдите карантин, сверку прав и допуск по инструкции HA (admit.sh quarantine, затем admit.sh readmit)."
 deadline=$((promoted + 300))
 until note=$(read_marker "$other" 2>/dev/null); do
   if [ "$(date +%s)" -ge "$deadline" ]; then

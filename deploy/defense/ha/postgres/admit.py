@@ -116,7 +116,8 @@ def main():
         print(f"{kind} {snap['name']} {snap['timeline']} {snap['sysid']}")
         raise SystemExit(0 if snap["primary"] else 2)
     if cmd == "force":
-        if not snap["primary"]:
+        expected = f"{snap['sysid']} {snap['timeline']} {snap['name']}"
+        if not snap["primary"] or len(sys.argv) != 3 or sys.argv[2] != expected:
             raise SystemExit(2)
         write_admit(snap)
         print(f"admit {snap['name']} timeline {snap['timeline']}")

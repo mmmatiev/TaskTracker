@@ -4,6 +4,7 @@ import os
 import access
 import projects
 import planning
+import recovery
 import secrets
 import subprocess
 import tasks
@@ -37,6 +38,7 @@ def exercise():
     subprocess.run(
         ["../tests/schema.sh", "../services/core/migrations/001_initial.sql"], check=True
     )
+    recovery.exercise()
     # This project has just been created for this test with a random name and new volumes.
     compose("stop", "core")
     migrate("downgrade", "base")

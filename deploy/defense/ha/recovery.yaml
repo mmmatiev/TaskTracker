@@ -1,0 +1,6 @@
+# Only for the one-shot recovery CLI while the DB proxy refuses connections.
+services:
+  core:
+    networks: !override
+      pg_cluster: {}
+      core_redis: {}

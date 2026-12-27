@@ -141,6 +141,7 @@ def exercise(db, cookie=None, csrf=None, session=None):
     cards(get, command, fail, owner, ctx)
     moves(get, command, fail, ctx)
     lifecycle(get, command, fail, ctx)
+    tree_correctness(get, command, fail, ctx, cookie, csrf)
     counts_and_sections(get, command, fail, ctx)
     rights(send, get, command, fail, owner, ctx)
     print("Tasks, tree, cards, move, lifecycle, search, counts and rights OK")
@@ -440,7 +441,9 @@ def tree(get, command, fail, ctx):
     )
     require(child["parent_id"] == parent["id"], "child parent")
     require(child["project_id"] == project["id"], "child stays in parent project")
+    parent_before = parent["version"]
     parent = task_dto(get("/tasks/" + parent["id"]))
+    require(parent["version"] == parent_before + 1, "parent version after child")
     require(parent["children_progress"]["total"] >= 1, "parent progress total")
     roots = page(get("/tasks?project_id=" + project["id"] + "&parent_id=root&limit=100"))
     require(parent["id"] in ids_of(roots) and child["id"] not in ids_of(roots), "root filter")
@@ -887,6 +890,356 @@ def lifecycle(get, command, fail, ctx):
     require(revived["trashed_at"] is None, "restore trash")
     ctx["parent"] = closed_parent
     ctx["leaf"] = revived
+
+
+def tree_correctness(get, command, fail, ctx, cookie, csrf):
+    tag = ctx["tag"]
+    source = task_dto(command("POST", "/tasks", {"title": "Источник " + tag}, 201)[0]["data"])
+    dest = task_dto(command("POST", "/tasks", {"title": "Приёмник " + tag}, 201)[0]["data"])
+    child = task_dto(
+        command(
+            "POST",
+            "/tasks",
+            {
+                "title": "Перенос членства " + tag,
+                "parent_id": source["id"],
+                "expected_parent_version": source["version"],
+            },
+            201,
+        )[0]["data"]
+    )
+    source = task_dto(get("/tasks/" + source["id"]))
+    require(source["version"] == 2, "create bumps source parent")
+    fail(
+        "PATCH",
+        "/tasks/" + source["id"],
+        409,
+        "VERSION_CONFLICT",
+        {"expected_version": 1, "patch": {"title": "Устарело " + tag}},
+    )
+    preview = preview_data(
+        command(
+            "POST",
+            "/tasks/" + child["id"] + "/move/preview",
+            {
+                "expected_version": child["version"],
+                "project_id": None,
+                "section_id": None,
+                "parent_id": dest["id"],
+            },
+        )[0]
+    )
+    command(
+        "PATCH",
+        "/tasks/" + dest["id"],
+        {"expected_version": dest["version"], "patch": {"description_md": "До переноса"}},
+    )
+    fail(
+        "POST",
+        "/tasks/" + child["id"] + "/move",
+        409,
+        "VERSION_CONFLICT",
+        {
+            "expected_version": child["version"],
+            "preview_token": preview["preview_token"],
+            "confirm": True,
+        },
+    )
+    dest = task_dto(get("/tasks/" + dest["id"]))
+    source = task_dto(get("/tasks/" + source["id"]))
+    child = task_dto(get("/tasks/" + child["id"]))
+    ready = preview_data(
+        command(
+            "POST",
+            "/tasks/" + child["id"] + "/move/preview",
+            {
+                "expected_version": child["version"],
+                "project_id": None,
+                "section_id": None,
+                "parent_id": dest["id"],
+            },
+        )[0]
+    )
+    moved = task_dto(
+        command(
+            "POST",
+            "/tasks/" + child["id"] + "/move",
+            {
+                "expected_version": child["version"],
+                "preview_token": ready["preview_token"],
+                "confirm": True,
+            },
+        )[0]["data"]
+    )
+    require(moved["parent_id"] == dest["id"], "moved under destination parent")
+    source_after = task_dto(get("/tasks/" + source["id"]))
+    dest_after = task_dto(get("/tasks/" + dest["id"]))
+    require(source_after["version"] == source["version"] + 1, "move bumps old parent")
+    require(dest_after["version"] == dest["version"] + 1, "move bumps new parent")
+    fail(
+        "PATCH",
+        "/tasks/" + source["id"],
+        409,
+        "VERSION_CONFLICT",
+        {"expected_version": source["version"], "patch": {"title": "Старый родитель " + tag}},
+    )
+    fail(
+        "PATCH",
+        "/tasks/" + dest["id"],
+        409,
+        "VERSION_CONFLICT",
+        {"expected_version": dest["version"], "patch": {"title": "Новый родитель " + tag}},
+    )
+
+    project_parent = task_dto(
+        command(
+            "POST",
+            "/tasks",
+            {"title": "Проектный родитель " + tag, "project_id": ctx["project"]["id"]},
+            201,
+        )[0]["data"]
+    )
+    fail(
+        "POST",
+        "/tasks",
+        422,
+        "VALIDATION_ERROR",
+        {
+            "title": "Чужой проект " + tag,
+            "parent_id": project_parent["id"],
+            "expected_parent_version": project_parent["version"],
+            "project_id": ctx["other"]["id"],
+        },
+    )
+    nested = task_dto(
+        command(
+            "POST",
+            "/tasks",
+            {
+                "title": "В проекте родителя " + tag,
+                "parent_id": project_parent["id"],
+                "expected_parent_version": task_dto(get("/tasks/" + project_parent["id"]))[
+                    "version"
+                ],
+            },
+            201,
+        )[0]["data"]
+    )
+    require(nested["project_id"] == ctx["project"]["id"], "child inherits parent project")
+
+    holder = task_dto(command("POST", "/tasks", {"title": "Держатель " + tag}, 201)[0]["data"])
+    open_child = task_dto(
+        command(
+            "POST",
+            "/tasks",
+            {
+                "title": "Открытый ребёнок " + tag,
+                "parent_id": holder["id"],
+                "expected_parent_version": holder["version"],
+            },
+            201,
+        )[0]["data"]
+    )
+    holder = task_dto(get("/tasks/" + holder["id"]))
+    grandchild = task_dto(
+        command(
+            "POST",
+            "/tasks",
+            {
+                "title": "Открытый внук " + tag,
+                "parent_id": open_child["id"],
+                "expected_parent_version": open_child["version"],
+            },
+            201,
+        )[0]["data"]
+    )
+    closed_child = task_dto(
+        command(
+            "POST",
+            "/tasks/" + open_child["id"] + "/lifecycle",
+            {
+                "expected_version": task_dto(get("/tasks/" + open_child["id"]))["version"],
+                "action": "complete",
+                "active_children_policy": "complete_parent_only",
+            },
+        )[0]["data"]
+    )
+    require(closed_child["status"] == "done", "child completed with open grandchild")
+    holder = task_dto(get("/tasks/" + holder["id"]))
+    blocked = fail(
+        "POST",
+        "/tasks/" + holder["id"] + "/lifecycle",
+        409,
+        "DEPENDENTS_OPEN",
+        {"expected_version": holder["version"], "action": "complete"},
+    )
+    details = blocked.get("error", {}).get("details")
+    if isinstance(details, dict):
+        require(grandchild["id"] in json.dumps(details), "open grandchild listed")
+    require(task_dto(get("/tasks/" + holder["id"]))["status"] in OPEN_STATUSES, "holder stays open")
+
+    archived_parent = task_dto(
+        command("POST", "/tasks", {"title": "Архив родителя " + tag}, 201)[0]["data"]
+    )
+    archived_child = task_dto(
+        command(
+            "POST",
+            "/tasks",
+            {
+                "title": "Архив ребёнка " + tag,
+                "parent_id": archived_parent["id"],
+                "expected_parent_version": archived_parent["version"],
+            },
+            201,
+        )[0]["data"]
+    )
+    archived_parent = task_dto(get("/tasks/" + archived_parent["id"]))
+    archived = task_dto(
+        command(
+            "POST",
+            "/tasks/" + archived_parent["id"] + "/lifecycle",
+            {"expected_version": archived_parent["version"], "action": "archive"},
+        )[0]["data"]
+    )
+    require(archived["archived_at"], "parent archived")
+    archived_child = task_dto(get("/tasks/" + archived_child["id"]))
+    require(archived_child["archived_at"], "archive cascades to live child")
+    active_named = page(get("/tasks?q=" + quote("Архив ребёнка " + tag) + "&limit=100"))
+    require(
+        archived_child["id"] not in ids_of(active_named),
+        "archived child hidden from active list",
+    )
+    fail(
+        "POST",
+        "/tasks/" + archived_child["id"] + "/lifecycle",
+        409,
+        "INVALID_TRANSITION",
+        {"expected_version": archived_child["version"], "action": "restore"},
+    )
+    restored_parent = task_dto(
+        command(
+            "POST",
+            "/tasks/" + archived_parent["id"] + "/lifecycle",
+            {"expected_version": archived["version"], "action": "restore"},
+        )[0]["data"]
+    )
+    require(restored_parent["archived_at"] is None, "parent restored")
+    require(
+        task_dto(get("/tasks/" + archived_child["id"]))["archived_at"],
+        "child stays archived until restored",
+    )
+    restored_child = task_dto(
+        command(
+            "POST",
+            "/tasks/" + archived_child["id"] + "/lifecycle",
+            {
+                "expected_version": archived_child["version"],
+                "action": "restore",
+            },
+        )[0]["data"]
+    )
+    require(restored_child["archived_at"] is None, "child restored under live parent")
+    parent_after_restore = task_dto(get("/tasks/" + archived_parent["id"]))
+    require(
+        parent_after_restore["version"] == restored_parent["version"] + 1,
+        "restore child bumps parent",
+    )
+
+    trash_parent = task_dto(
+        command("POST", "/tasks", {"title": "Корзина родителя " + tag}, 201)[0]["data"]
+    )
+    trash_child = task_dto(
+        command(
+            "POST",
+            "/tasks",
+            {
+                "title": "Корзина ребёнка " + tag,
+                "parent_id": trash_parent["id"],
+                "expected_parent_version": trash_parent["version"],
+            },
+            201,
+        )[0]["data"]
+    )
+    trash_parent = task_dto(get("/tasks/" + trash_parent["id"]))
+    trashed = task_dto(
+        command(
+            "POST",
+            "/tasks/" + trash_parent["id"] + "/lifecycle",
+            {"expected_version": trash_parent["version"], "action": "trash"},
+        )[0]["data"]
+    )
+    require(trashed["trashed_at"], "parent trashed")
+    trash_child = task_dto(get("/tasks/" + trash_child["id"]))
+    require(trash_child["trashed_at"], "trash cascades to child")
+    fail(
+        "POST",
+        "/tasks/" + trash_child["id"] + "/lifecycle",
+        409,
+        "INVALID_TRANSITION",
+        {"expected_version": trash_child["version"], "action": "restore"},
+    )
+    command(
+        "POST",
+        "/tasks/" + trash_parent["id"] + "/lifecycle",
+        {"expected_version": trashed["version"], "action": "restore"},
+    )
+    revived_child = task_dto(
+        command(
+            "POST",
+            "/tasks/" + trash_child["id"] + "/lifecycle",
+            {"expected_version": trash_child["version"], "action": "restore"},
+        )[0]["data"]
+    )
+    require(revived_child["trashed_at"] is None, "trashed child restored after parent")
+
+    racer = task_dto(command("POST", "/tasks", {"title": "Гонка родителя " + tag}, 201)[0]["data"])
+    concurrent_parent(cookie, csrf, racer["id"], racer["version"], tag)
+
+
+def concurrent_parent(cookie, csrf, parent_id, version, tag):
+    results = [None, None]
+
+    def worker(index, method, path, body):
+        try:
+            results[index] = raw_call(method, path, body, cookie, csrf)
+        except Exception as error:
+            results[index] = error
+
+    threads = [
+        threading.Thread(
+            target=worker,
+            args=(
+                0,
+                "POST",
+                "/tasks",
+                {
+                    "title": "Гонка ребёнок " + tag,
+                    "parent_id": parent_id,
+                    "expected_parent_version": version,
+                },
+            ),
+        ),
+        threading.Thread(
+            target=worker,
+            args=(
+                1,
+                "PATCH",
+                "/tasks/" + parent_id,
+                {"expected_version": version, "patch": {"title": "Гонка родитель " + tag}},
+            ),
+        ),
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    require(all(not isinstance(item, Exception) for item in results), f"parent race: {results}")
+    created, patched = results
+    winners = (created[0] == 201) + (patched[0] == 200)
+    require(winners == 1, f"parent race statuses {[created[0], patched[0]]}")
+    loser = patched if created[0] == 201 else created
+    require(loser[0] == 409, "parent race loser status")
+    require(loser[1].get("error", {}).get("code") == "VERSION_CONFLICT", "parent race conflict")
 
 
 def counts_and_sections(get, command, fail, ctx):

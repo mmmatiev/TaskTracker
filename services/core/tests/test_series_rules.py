@@ -4,7 +4,8 @@ from datetime import date
 from fastapi import HTTPException
 
 from axis_core.series import _merge_template
-from axis_core.series_queue import backoff_seconds, retry_key
+from axis_core.series_apply import MAX_RESULT_RECOVERIES, inbox_complete, next_recovery
+from axis_core.series_queue import RETRY_SLOTS, backoff_seconds, retry_key
 from axis_core.series_rules import (
     emits_section,
     expand_dates,
@@ -216,8 +217,26 @@ class SeriesRuleTests(unittest.TestCase):
         self.assertEqual(retry_key("results", 2), "results.60")
         self.assertEqual(retry_key("jobs", 3), "jobs.300")
         self.assertEqual(retry_key("results", 4), "results.dlq")
+        self.assertEqual(retry_key("results", len(RETRY_SLOTS) + 1), "results.dlq")
         for attempt in range(1, 6):
             self.assertGreater(backoff_seconds(attempt), 0)
+
+    def test_rejected_inbox_can_retry_and_recoveries_are_bounded(self):
+        self.assertFalse(inbox_complete("rejected"))
+        self.assertTrue(inbox_complete("applied"))
+        self.assertTrue(inbox_complete("obsolete"))
+        self.assertEqual(next_recovery(None), (1, False))
+        self.assertEqual(next_recovery("LOST:1"), (2, False))
+        self.assertEqual(next_recovery("LOST:" + str(MAX_RESULT_RECOVERIES)), (4, True))
+        self.assertEqual(
+            split_windows(
+                [{"version": 1, "effective_from": date(2026, 12, 1)}],
+                date(2026, 12, 21),
+                date(2026, 12, 14),
+                date(2026, 12, 28),
+            ),
+            [(1, date(2026, 12, 14), date(2026, 12, 21))],
+        )
 
 
 if __name__ == "__main__":

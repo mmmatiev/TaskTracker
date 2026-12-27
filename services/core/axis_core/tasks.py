@@ -195,6 +195,52 @@ def require_live(row):
         fail(409, "INVALID_TRANSITION")
 
 
+def is_live(row):
+    return row["deleted_at"] is None and row["archived_at"] is None
+
+
+def membership_parents(old_parent_id, new_parent_id):
+    if old_parent_id == new_parent_id:
+        return []
+    parents = []
+    if old_parent_id is not None:
+        parents.append(old_parent_id)
+    if new_parent_id is not None:
+        parents.append(new_parent_id)
+    return parents
+
+
+def archive_targets(tree):
+    return [item for item in tree if is_live(item)]
+
+
+def trash_targets(tree):
+    return [item for item in tree if item["deleted_at"] is None]
+
+
+def restore_ready(row, parent):
+    if is_live(row):
+        return False
+    if row["parent_id"] is None:
+        return True
+    return parent is not None and is_live(parent)
+
+
+def version_entry(row):
+    return dict(resource_type="task", id=str(row["id"]), version=row["version"])
+
+
+def bump_membership(conn, actor_id, parent_id, child_id):
+    if parent_id is None:
+        return None
+    locked = conn.execute("SELECT id FROM task WHERE id=%s FOR UPDATE", (parent_id,)).fetchone()
+    if not locked:
+        fail(404, "NOT_FOUND")
+    bumped = bump_task(conn, parent_id)
+    write_history(conn, actor_id, bumped, "task.child", {"child_id": str(child_id)})
+    return bumped
+
+
 def require_project_open(conn, actor, project_id, lock=False):
     if project_id is None:
         return None
@@ -1140,6 +1186,8 @@ def collect_move(conn, actor, row, project_id, section_id, parent_id, lock=False
     require_section(conn, actor["workspace_id"], project["id"] if project else None, section_id)
     if parent is not None and parent["project_id"] != (project["id"] if project else None):
         fail(422, "VALIDATION_ERROR")
+    if lock and row["parent_id"] is not None:
+        load_task(conn, actor, row["parent_id"], True)
     warnings = []
     if (row["project_id"] or None) != (project["id"] if project else None):
         warnings.append({"code": "project_changed", "message": "Задача перейдёт в другой проект."})
@@ -1253,15 +1301,11 @@ def create_task(request: Request, response: Response, body: dict):
             replace_links(conn, wid, tid, actor_id, links)
             created = conn.execute("SELECT * FROM task WHERE id=%s", (tid,)).fetchone()
             write_history(conn, actor_id, created, "task.create", {"title": created["title"]})
-            if parent:
-                bumped = bump_task(conn, parent["id"])
-                write_history(conn, actor_id, bumped, "task.child", {"child_id": str(tid)})
-            data = task_dto(conn, created)
             versions = [dict(resource_type="task", id=str(tid), version=1)]
             if parent:
-                versions.append(
-                    dict(resource_type="task", id=str(parent["id"]), version=parent["version"] + 1)
-                )
+                bumped = bump_membership(conn, actor_id, parent["id"], tid)
+                versions.append(version_entry(bumped))
+            data = task_dto(conn, created)
             data["_versions"] = versions
             return data
 
@@ -1370,6 +1414,9 @@ def preview_move(task_id: str, request: Request, body: dict):
         tree, project, section_id, parent, warnings = collect_move(
             conn, actor, row, body["project_id"], body["section_id"], body["parent_id"]
         )
+        old_parent = (
+            load_task(conn, actor, row["parent_id"]) if row["parent_id"] is not None else None
+        )
         snapshot = conn.execute(
             "SELECT access_revision FROM workspace WHERE id=%s", (actor["workspace_id"],)
         ).fetchone()
@@ -1379,7 +1426,10 @@ def preview_move(task_id: str, request: Request, body: dict):
             "access_revision": snapshot["access_revision"],
             "tree_digest": tree_digest(affected),
             "expires_at": expires.isoformat(),
+            "old_parent_id": str(old_parent["id"]) if old_parent else None,
+            "old_parent_version": old_parent["version"] if old_parent else None,
             "parent_id": str(parent["id"]) if parent else None,
+            "parent_version": parent["version"] if parent else None,
             "project_id": str(project["id"]) if project else None,
             "section_id": str(section_id) if section_id else None,
             "task_id": str(row["id"]),
@@ -1439,6 +1489,21 @@ def move_task(task_id: str, request: Request, body: dict):
             current = [{"id": str(item["id"]), "version": item["version"]} for item in tree]
             if tree_digest(current) != payload.get("tree_digest"):
                 fail(409, "VERSION_CONFLICT")
+            old_parent_id = row["parent_id"]
+            new_parent_id = parent["id"] if parent else None
+            shifted = membership_parents(old_parent_id, new_parent_id)
+            if shifted:
+                old_parent = load_task(conn, actor, old_parent_id, True) if old_parent_id else None
+                if payload.get("old_parent_id") != (
+                    str(old_parent_id) if old_parent_id else None
+                ) or payload.get("old_parent_version") != (
+                    old_parent["version"] if old_parent else None
+                ):
+                    fail(409, "VERSION_CONFLICT")
+                if payload.get("parent_id") != (
+                    str(new_parent_id) if new_parent_id else None
+                ) or payload.get("parent_version") != (parent["version"] if parent else None):
+                    fail(409, "VERSION_CONFLICT")
             versions = []
             new_project = project["id"] if project else None
             new_section = parse_uuid(section_id, 422) if section_id else None
@@ -1464,8 +1529,10 @@ def move_task(task_id: str, request: Request, body: dict):
                         else (str(updated["parent_id"]) if updated["parent_id"] else None),
                     },
                 )
+                versions.append(version_entry(updated))
+            for parent_id in shifted:
                 versions.append(
-                    dict(resource_type="task", id=str(updated["id"]), version=updated["version"])
+                    version_entry(bump_membership(conn, actor_id, parent_id, row["id"]))
                 )
             moved = conn.execute("SELECT * FROM task WHERE id=%s", (row["id"],)).fetchone()
             data = task_dto(conn, moved)
@@ -1477,8 +1544,15 @@ def move_task(task_id: str, request: Request, body: dict):
 
 def open_children(conn, task_id):
     return conn.execute(
-        """SELECT * FROM task WHERE parent_id=%s AND deleted_at IS NULL AND archived_at IS NULL
-           AND status NOT IN ('done','cancelled') ORDER BY created_at, id""",
+        """WITH RECURSIVE tree AS (
+             SELECT id FROM task WHERE parent_id=%s
+             UNION ALL
+             SELECT t.id FROM task t JOIN tree ON t.parent_id=tree.id
+           )
+           SELECT task.* FROM task JOIN tree ON task.id=tree.id
+           WHERE task.deleted_at IS NULL AND task.archived_at IS NULL
+             AND task.status NOT IN ('done','cancelled')
+           ORDER BY task.created_at, task.id""",
         (task_id,),
     ).fetchall()
 
@@ -1530,7 +1604,12 @@ def lifecycle_task(task_id: str, request: Request, body: dict):
             check_version(row, body["expected_version"])
             action = body["action"]
             if action == "restore":
-                if row["deleted_at"] is None and row["archived_at"] is None:
+                parent = (
+                    load_task(conn, actor, row["parent_id"], True)
+                    if row["parent_id"] is not None
+                    else None
+                )
+                if not restore_ready(row, parent):
                     fail(409, "INVALID_TRANSITION")
                 updated = bump_task(
                     conn,
@@ -1540,20 +1619,54 @@ def lifecycle_task(task_id: str, request: Request, body: dict):
                     status="paused" if row["status"] == "working" else row["status"],
                 )
                 write_history(conn, actor_id, updated, "task.restore", {})
-                return task_dto(conn, updated)
+                versions = [version_entry(updated)]
+                bumped = bump_membership(conn, actor_id, row["parent_id"], row["id"])
+                if bumped:
+                    versions.append(version_entry(bumped))
+                data = task_dto(conn, updated)
+                data["_versions"] = versions
+                return data
             if action == "archive":
                 require_live(row)
-                updated = bump_task(conn, row["id"], archived_at=datetime.now(timezone.utc))
-                write_history(conn, actor_id, updated, "task.archive", {})
-                return task_dto(conn, updated)
+                tree = subtree(conn, actor["workspace_id"], row["id"], True)
+                stamp = datetime.now(timezone.utc)
+                versions = []
+                updated = None
+                for item in archive_targets(tree):
+                    archived = bump_task(conn, item["id"], archived_at=stamp)
+                    write_history(conn, actor_id, archived, "task.archive", {})
+                    versions.append(version_entry(archived))
+                    if item["id"] == row["id"]:
+                        updated = archived
+                bumped = bump_membership(conn, actor_id, row["parent_id"], row["id"])
+                if bumped:
+                    versions.append(version_entry(bumped))
+                data = task_dto(conn, updated)
+                data["_versions"] = versions
+                return data
             if action == "trash":
                 if row["deleted_at"] is not None:
                     fail(409, "INVALID_TRANSITION")
                 if body.get("cancel_attempt") and not body.get("reason"):
                     fail(422, "VALIDATION_ERROR")
-                updated = bump_task(conn, row["id"], deleted_at=datetime.now(timezone.utc))
-                write_history(conn, actor_id, updated, "task.trash", {"reason": body.get("reason")})
-                return task_dto(conn, updated)
+                tree = subtree(conn, actor["workspace_id"], row["id"], True)
+                stamp = datetime.now(timezone.utc)
+                versions = []
+                updated = None
+                for item in trash_targets(tree):
+                    trashed = bump_task(conn, item["id"], deleted_at=stamp)
+                    write_history(
+                        conn, actor_id, trashed, "task.trash", {"reason": body.get("reason")}
+                    )
+                    versions.append(version_entry(trashed))
+                    if item["id"] == row["id"]:
+                        updated = trashed
+                bumped = bump_membership(conn, actor_id, row["parent_id"], row["id"])
+                if bumped:
+                    versions.append(version_entry(bumped))
+                data = task_dto(conn, updated)
+                data["_versions"] = versions
+                return data
             require_live(row)
             status = row["status"]
             fields = {}

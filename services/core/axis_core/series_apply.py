@@ -39,6 +39,10 @@ from axis_core.tasks import (
 
 CONSUMER = "core-series"
 MAX_WINDOWS = 24
+HORIZON_BATCH = 20
+MAX_RESULT_RECOVERIES = 3
+RESULT_GRACE_SECONDS = 60
+FINAL_INBOX = frozenset({"applied", "obsolete"})
 ACTIVE_ATTEMPTS = (
     "assigned",
     "accepted",
@@ -48,6 +52,23 @@ ACTIVE_ATTEMPTS = (
     "review",
     "rework",
 )
+
+
+def inbox_complete(outcome):
+    """Applied and obsolete jobs stay closed. A rejected delivery may be retried."""
+    return outcome in FINAL_INBOX
+
+
+def next_recovery(last_error):
+    """Count another republish of a queued window. Exhausted after MAX_RESULT_RECOVERIES."""
+    count = 0
+    if isinstance(last_error, str) and last_error.startswith("LOST:"):
+        try:
+            count = int(last_error[5:])
+        except ValueError:
+            count = 0
+    count += 1
+    return count, count > MAX_RESULT_RECOVERIES
 
 
 def _rule_from_row(row):
@@ -235,17 +256,20 @@ def _obsolete_from(conn, series_id, day):
 
 
 def _enqueue_window(conn, series, revision, frm, until, causation_id):
-    existing = conn.execute(
-        """SELECT id, state FROM series_window
-           WHERE series_id=%s AND series_version=%s AND from_date=%s AND until_date=%s""",
-        (series["id"], revision["version"], frm, until),
+    # Initial expansion can split a window between local dates and the worker.
+    # Neither covered dates nor already queued jobs should consume the next batch.
+    covered = conn.execute(
+        """SELECT range_agg(daterange(from_date, until_date)) @> daterange(%s,%s) AS full
+           FROM series_window WHERE series_id=%s AND series_version=%s
+             AND state <> 'obsolete' AND from_date < %s AND until_date > %s""",
+        (frm, until, series["id"], revision["version"], until, frm),
     ).fetchone()
-    if existing:
-        return existing["id"] if existing["state"] == "queued" else None
+    if covered["full"]:
+        return None
     window_id = uuid.uuid4()
-    conn.execute(
+    inserted = conn.execute(
         """INSERT INTO series_window(id,workspace_id,series_id,series_version,from_date,until_date,state)
-           VALUES(%s,%s,%s,%s,%s,%s,'queued')""",
+           VALUES(%s,%s,%s,%s,%s,%s,'queued') ON CONFLICT DO NOTHING RETURNING id""",
         (
             window_id,
             series["workspace_id"],
@@ -254,7 +278,9 @@ def _enqueue_window(conn, series, revision, frm, until, causation_id):
             frm,
             until,
         ),
-    )
+    ).fetchone()
+    if not inserted:
+        return None
     skips = [day for day in revision["skip_dates"] if frm <= day < until]
     payload = job_payload(series["id"], revision["version"], revision, frm, until, skips)
     conn.execute(
@@ -550,6 +576,20 @@ def _ensure_day(conn, series, revision, day, occurrence):
     )
 
 
+def _retire_from(conn, series, day):
+    """Retire generated instances on or after the stop boundary. Manual edits stay."""
+    rows = conn.execute(
+        """SELECT occurrence_date FROM series_occurrence
+           WHERE series_id=%s AND occurrence_date>=%s
+           ORDER BY occurrence_date
+           FOR UPDATE""",
+        (series["id"], day),
+    ).fetchall()
+    for row in rows:
+        occurrence = _load_occurrence(conn, series["id"], row["occurrence_date"], True)
+        _retire_day(conn, series, row["occurrence_date"], occurrence)
+
+
 def _retire_day(conn, series, day, occurrence):
     if occurrence is None or occurrence["state"] == "skipped":
         return
@@ -557,7 +597,16 @@ def _retire_day(conn, series, day, occurrence):
     previous = _generated_template(conn, series["id"], occurrence["generated_version"])
     links = current_links(conn, task["id"]) if task else []
     attempt = active_attempt(conn, task["id"]) if task else False
-    if not pristine_instance(task, occurrence, previous, links, bool(attempt)):
+    if (
+        not pristine_instance(task, occurrence, previous, links, bool(attempt))
+        or (task and active_plan(conn, series["workspace_id"], task["id"]))
+        or (
+            task
+            and conn.execute(
+                "SELECT 1 FROM task WHERE parent_id=%s LIMIT 1", (task["id"],)
+            ).fetchone()
+        )
+    ):
         _remember_override(conn, occurrence)
         return
     conn.execute(
@@ -793,6 +842,7 @@ def stop_series(conn, actor_id, series, effective_from):
     )
     _obsolete_from(conn, series["id"], effective_from)
     updated = load_series(conn, series["workspace_id"], series["id"], True)
+    _retire_from(conn, updated, effective_from)
     today = local_today(current["timezone"])
     schedule_series(conn, updated, db.operation_id.get() or series["id"], today, None)
     record(conn, actor_id, "series.stop", series["id"], "series", version)
@@ -901,7 +951,7 @@ def accept_result(conn, message):
            WHERE workspace_id=%s AND consumer=%s AND event_id=%s""",
         (workspace_id, CONSUMER, uuid.UUID(message["causation_id"])),
     ).fetchone()
-    if existing:
+    if existing and inbox_complete(existing["outcome"]):
         return "duplicate"
     job = conn.execute(
         "SELECT * FROM outbox_event WHERE id=%s FOR UPDATE",
@@ -966,7 +1016,13 @@ def _inbox(conn, workspace_id, message, window_id, outcome, reason):
     conn.execute(
         """INSERT INTO inbox_event(workspace_id,consumer,event_id,response_event_id,window_id,outcome,reason_code)
            VALUES(%s,%s,%s,%s,%s,%s,%s)
-           ON CONFLICT (workspace_id, consumer, event_id) DO NOTHING""",
+           ON CONFLICT (workspace_id, consumer, event_id) DO UPDATE SET
+             response_event_id=EXCLUDED.response_event_id,
+             window_id=EXCLUDED.window_id,
+             outcome=EXCLUDED.outcome,
+             reason_code=EXCLUDED.reason_code,
+             processed_at=now()
+           WHERE inbox_event.outcome='rejected'""",
         (
             workspace_id,
             CONSUMER,
@@ -979,24 +1035,75 @@ def _inbox(conn, workspace_id, message, window_id, outcome, reason):
     )
 
 
+def recover_unfinished(conn):
+    """Republish queued windows whose result never applied. Retries stay bounded."""
+    rows = conn.execute(
+        """SELECT w.id AS window_id, w.last_error, o.id AS outbox_id, i.outcome
+           FROM series_window w
+           JOIN outbox_event o ON o.window_id=w.id AND o.routing_key='series.expand'
+           LEFT JOIN inbox_event i
+             ON i.workspace_id=w.workspace_id AND i.consumer=%s AND i.event_id=o.id
+           WHERE w.state='queued' AND o.status='sent' AND (
+             i.outcome='rejected' OR (
+               i.event_id IS NULL AND o.sent_at<=now() - (%s * interval '1 second')
+             )
+           )""",
+        (CONSUMER, RESULT_GRACE_SECONDS),
+    ).fetchall()
+    recovered = 0
+    for row in rows:
+        if inbox_complete(row["outcome"]):
+            continue
+        count, exhausted = next_recovery(row["last_error"])
+        if exhausted:
+            conn.execute(
+                "UPDATE series_window SET state='failed', last_error='LOST' WHERE id=%s",
+                (row["window_id"],),
+            )
+            conn.execute(
+                """UPDATE outbox_event SET status='failed', last_error_code='LOST',
+                          lease_id=NULL, lease_until=NULL WHERE id=%s""",
+                (row["outbox_id"],),
+            )
+            continue
+        conn.execute(
+            """UPDATE outbox_event SET status='pending', next_attempt_at=now(),
+                      lease_id=NULL, lease_until=NULL, last_error_code='LOST'
+               WHERE id=%s AND status='sent'""",
+            (row["outbox_id"],),
+        )
+        conn.execute(
+            "UPDATE series_window SET last_error=%s WHERE id=%s",
+            ("LOST:" + str(count), row["window_id"]),
+        )
+        recovered += 1
+    return recovered
+
+
 def enqueue_horizon(conn):
     """Plan the next local month for active series. Already covered windows are left as they are."""
     workspace = conn.execute("SELECT id FROM workspace FOR UPDATE").fetchone()
     if not workspace:
         return 0
+    recover_unfinished(conn)
     rows = conn.execute(
         """SELECT s.id, r.timezone
            FROM series s
            JOIN series_revision r ON r.series_id=s.id AND r.version=s.version
            WHERE s.workspace_id=%s AND s.state='active'
-           ORDER BY s.updated_at, s.id
-           LIMIT 20""",
+           ORDER BY s.updated_at, s.id""",
         (workspace["id"],),
     ).fetchall()
     total = 0
+    worked = 0
     for item in rows:
+        if worked >= HORIZON_BATCH:
+            break
         series = load_series(conn, workspace["id"], item["id"], True)
-        total += schedule_series(conn, series, uuid.uuid4(), local_today(item["timezone"]), None)
+        queued = schedule_series(conn, series, uuid.uuid4(), local_today(item["timezone"]), None)
+        if queued:
+            worked += 1
+            total += queued
     return total
 
 

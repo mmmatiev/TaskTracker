@@ -18,3 +18,5 @@
 Пароли лежат в отдельных файлах с завершающим переводом строки. Core читает `postgres.password`, `redis.password`, `rabbitmq.password`. Worker читает собственный `rabbitmq.password`. PostgreSQL получает `postgres.password` и отдельный `admin.password`. Redis получает `redis.password`. RabbitMQ получает `core.password` и `worker.password`.
 
 Образы собираются из services/<service>. Для Web используем Node 22 и статическую сборку, для остальных сервисов Python 3.12. Зависимости фиксируются в каждом сервисе. Проверки процессов выполняются внутри контейнеров. На Core HTTPS 8445 доступны `/live` и `/ready` только для внутренних проверок. В локальном и учебном режимах `GET /api/v1/demo/hello` возвращает hello-world. Для миграции используется `docker compose run --rm --no-deps core alembic upgrade head` после запуска зависимостей.
+
+Для POST /mcp задавайте AXIS_ORIGIN таким же, как у Core. В Daily адаптер идёт к core:8446 с проверкой имени core. В Defense AXIS_MCP_BALANCED=1 направляет его к haproxy:8446 с проверкой имени edge на сертификате входа балансировщика. Клиентский сертификат обязателен на каждом участке. Ни один внутренний RPC не публикуется через Caddy.

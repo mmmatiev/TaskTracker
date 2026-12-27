@@ -31,6 +31,7 @@ test: ## Собрать образы и выполнить модульные т
 test:
 	$(COMPOSE) -p axis-unit build
 	$(PYTHON) -m unittest discover -s tests
+	docker run --rm --network none -v "$$PWD/services/mcp/tests:/tests:ro" axis-unit-mcp python -m unittest discover -s /tests
 	docker run --rm --network none -v "$$PWD/services/core/tests:/tests:ro" axis-unit-core python -m unittest discover -s /tests
 	docker run --rm --network none -v "$$PWD/services/worker/tests:/tests:ro" axis-unit-worker python -m unittest discover -s /tests
 

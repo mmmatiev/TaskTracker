@@ -135,6 +135,9 @@ services:
         ipv4_address: 10.214.62.53
 
   mcp:
+    environment:
+      AXIS_ORIGIN: https://localhost:19464
+      AXIS_MCP_BALANCED: "1"
     dns:
       - 10.214.62.53
     depends_on:

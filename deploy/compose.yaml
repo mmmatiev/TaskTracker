@@ -44,7 +44,7 @@ services:
     <<: *common
     build: ../services/mcp
     mem_limit: 256m
-    environment: {AXIS_PROFILE: '${AXIS_PROFILE:-local}'}
+    environment: {AXIS_PROFILE: '${AXIS_PROFILE:-local}', AXIS_ORIGIN: '${AXIS_ORIGIN:-https://localhost}'}
     volumes: ['./.local/mcp:/run/axis:ro']
     networks: [edge_mcp, mcp_core]
   worker:

@@ -241,7 +241,12 @@ def _live_attempt_id(conn, workspace_id, task_id):
 
 
 def _task_result(conn, actor, row):
-    data = task_fields(row, current_links(conn, row["id"]))
+    from axis_core.agent_read import filter_sources
+
+    links = current_links(conn, row["id"])
+    if actor["role"] != "owner":
+        links = filter_sources(conn, actor, links)
+    data = task_fields(row, links)
     data["children_progress"] = children_progress(conn, row["id"], actor)
     data["active_attempt_id"] = _id(_live_attempt_id(conn, row["workspace_id"], row["id"]))
     data["plan_interval"] = None
@@ -253,6 +258,49 @@ def _task_result(conn, actor, row):
     if can_read_task(conn, actor, row):
         return data
     return {key: data[key] for key in TERMS_CARD}
+
+
+def project_receipt(conn, actor, operation, args, data):
+    """Keep the original outcome and version. Never replay a revoked field."""
+    from axis_core.agent_read import filter_sources, scrub_attempt
+
+    if operation == "update_task" and args["action"] in ("checklist", "comment"):
+        # authorize() has already checked the task and attempt.
+        if "links" in data:
+            data["links"] = filter_sources(conn, actor, data["links"])
+        return data
+
+    card = data.get("task", data)
+    row = _load_row(conn, actor, card["id"])
+    if not can_read_task(conn, actor, row):
+        if not can_read_terms(conn, actor, row):
+            if (
+                operation == "create_task"
+                and "title" not in card
+                and row["created_by"] == actor["id"]
+            ):
+                return card
+            fail(404, "NOT_FOUND")
+        card = {key: card.get(key) for key in TERMS_CARD}
+    elif "title" in card:
+        current_project = _id(row["project_id"])
+        if card.get("project_id") != current_project:
+            # The stored card describes a different scope.
+            card = {key: card.get(key) for key in TERMS_CARD}
+        else:
+            redact_parents(conn, actor, [card])
+            if "links" in card:
+                card["links"] = filter_sources(conn, actor, card["links"])
+            if "children_progress" in card:
+                card["children_progress"] = children_progress(conn, row["id"], actor)
+    if "task" not in data:
+        return card
+    data["task"] = card
+    if data.get("attempt"):
+        data["attempt"] = scrub_attempt(conn, actor, data["attempt"])
+        if not can_read_terms(conn, actor, row):
+            data["attempt"].pop("terms", None)
+    return data
 
 
 def _redact_transition(conn, actor, data):
@@ -363,14 +411,7 @@ def authorize(conn, actor, operation, args):
     elif action == "assign":
         _require_assign(conn, actor, row)
     if action in ("comment", "checklist"):
-        if not can_read_task(conn, actor, row):
-            fail(404, "NOT_FOUND")
-        attempt = conn.execute(
-            "SELECT id, task_id FROM attempt WHERE workspace_id=%s AND id=%s",
-            (actor["workspace_id"], parse_uuid(args["attempt_id"])),
-        ).fetchone()
-        if not attempt or attempt["task_id"] != row["id"]:
-            fail(404, "NOT_FOUND")
+        _require_attempt_write(conn, actor, row, args["attempt_id"], False)
     return {key: args[key] for key in args}
 
 

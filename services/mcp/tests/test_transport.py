@@ -145,7 +145,7 @@ class McpTransportTests(unittest.TestCase):
         self.assertTrue(all(scheme in ("Bearer", "Context") for scheme in schemes))
         self.assertNotIn(TOKEN, json.dumps([call[0] for call in self.calls]))
 
-    def test_invalid_params_are_protocol_errors(self):
+    def test_field_validation_is_a_tool_error(self):
         with patch.object(mcp_main, "core_post", self.core), TestClient(mcp_main.app) as client:
             response = self.post(
                 client,
@@ -157,6 +157,21 @@ class McpTransportTests(unittest.TestCase):
                 },
             )
         self.assertEqual(response.status_code, 200)
+        result = rpc_payload(response)["result"]
+        self.assertTrue(result["isError"])
+        self.assertEqual(result["structuredContent"]["error"]["code"], "VALIDATION_ERROR")
+
+    def test_non_object_arguments_are_protocol_errors(self):
+        with patch.object(mcp_main, "core_post", self.core), TestClient(mcp_main.app) as client:
+            response = self.post(
+                client,
+                {
+                    "jsonrpc": "2.0",
+                    "id": 9,
+                    "method": "tools/call",
+                    "params": {"name": "create_task", "arguments": []},
+                },
+            )
         self.assertEqual(rpc_payload(response)["error"]["code"], -32602)
 
     def test_core_forbidden_and_auth_failures(self):

@@ -153,7 +153,9 @@ def dispatch(conn, actor, request, operation, args, secret):
             args,
             execute,
             key=args["idempotency_key"],
-            access_revision=actor["access_revision"],
+            project_receipt=lambda data: agent_write.project_receipt(
+                conn, actor, operation, args, data
+            ),
         )
         return agent_content.compact(result, args)
 

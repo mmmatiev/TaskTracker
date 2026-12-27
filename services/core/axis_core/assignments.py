@@ -350,6 +350,8 @@ def present_assignment(conn, actor, task, row):
 def present_attempt(conn, actor, task, row):
     data = attempt_dto(row)
     data["terms"] = visible_terms(conn, actor, task, data["terms"])
+    if not can_read_terms(conn, actor, task):
+        data.pop("terms", None)
     if data["used_project_id"] and not can_read_project(conn, actor, data["used_project_id"]):
         del data["used_project_id"]
         del data["project_context_version"]
@@ -545,8 +547,8 @@ def close_attempt(conn, attempt, reason):
     return load_attempt(conn, attempt["workspace_id"], attempt["id"])
 
 
-def snapshot_context(conn, actor, task):
-    if not task["project_id"] or not can_read_project(conn, actor, task["project_id"]):
+def snapshot_context(conn, task):
+    if not task["project_id"]:
         return None, None
     project = conn.execute(
         "SELECT current_context_revision FROM project WHERE workspace_id=%s AND id=%s",
@@ -724,7 +726,7 @@ def transition(conn, actor, operation, args):
         if attempt["state"] != "assigned":
             fail(409, "INVALID_TRANSITION")
         if action == "accept":
-            project_id, revision = snapshot_context(conn, actor, task)
+            project_id, revision = snapshot_context(conn, task)
             conn.execute(
                 """UPDATE attempt SET state='accepted', accepted_at=now(),
                    used_project_id=%s, project_context_version=%s WHERE id=%s""",

@@ -104,7 +104,7 @@ def project_versions(operation, data):
     return [dict(resource_type="project", id=data["id"], version=data["version"])]
 
 
-def command(conn, actor_id, request, body, execute, *, key=None, access_revision=None):
+def command(conn, actor_id, request, body, execute, *, key=None, project_receipt=None):
     try:
         key = UUID(key or request.headers.get("idempotency-key", ""))
     except ValueError:
@@ -135,8 +135,9 @@ def command(conn, actor_id, request, body, execute, *, key=None, access_revision
         if not hmac.compare_digest(old["fingerprint"], fingerprint):
             raise HTTPException(409, "IDEMPOTENCY_MISMATCH")
         result = old["result"]
-        if access_revision is not None and result.pop("_access_revision", None) != access_revision:
-            raise HTTPException(403, "FORBIDDEN")
+        if project_receipt is not None:
+            result.pop("_access_revision", None)  # receipts written by earlier Core versions
+            result["data"] = project_receipt(result["data"])
         return result
     oid = uuid4()
     token = operation_id.set(oid)
@@ -159,7 +160,7 @@ def command(conn, actor_id, request, body, execute, *, key=None, access_revision
             versions.append(
                 dict(resource_type="section", id=swap["id"], version=swap["expected_version"] + 1)
             )
-    elif access_revision is not None:
+    elif project_receipt is not None:
         versions = task_versions(operation, data)
     elif "/api/v1/tasks" in path:
         versions = task_versions(operation, data)
@@ -177,7 +178,7 @@ def command(conn, actor_id, request, body, execute, *, key=None, access_revision
         data=data,
         versions=versions,
     )
-    saved = result if access_revision is None else dict(result, _access_revision=access_revision)
+    saved = result
     if "secret" in data:
         safe = data.copy()
         del safe["secret"]

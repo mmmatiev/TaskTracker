@@ -259,8 +259,6 @@ async def handle(request: Request, rid: str):
     )
     data = parse_core_body(response)
     status = response.status_code
-    if status == 422:
-        return rpc_error(rid, mid, -32602, "Invalid arguments")
     if (
         status == 401
         or status == 429

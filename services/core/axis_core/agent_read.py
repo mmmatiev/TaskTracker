@@ -7,6 +7,8 @@ from fastapi import HTTPException
 
 from axis_core.assignments import (
     assignment_dto,
+    can_assign_task,
+    material_visible,
     attempt_dto,
     load_assignment as fetch_assignment,
     load_attempt as fetch_attempt,
@@ -27,6 +29,8 @@ from axis_core.projects import (
     version_ok,
 )
 from axis_core.tasks import (
+    OPEN,
+    is_live,
     cached_task,
     can_read_task,
     page_children,
@@ -38,8 +42,8 @@ from axis_core.tasks import (
 
 INCLUDES = ("checklist", "assignment", "attempts", "comments", "history")
 PAGED = ("checklist", "attempts", "comments", "history")
-PARTS = ("terms", "context", "previous_attempts", "materials")
-SKIP_PARTS = ("decisions", "review_reservation", "eligible_agents")
+PARTS = ("terms", "context", "previous_attempts", "materials", "eligible_agents")
+SKIP_PARTS = ("decisions", "review_reservation")
 SKIP_INCLUDE = ("decisions", "results")
 HISTORY_IDS = ("child_id", "parent_id", "task_id")
 HISTORY_TEXT = ("content_md", "markdown", "instructions", "body_md", "description_md")
@@ -418,44 +422,56 @@ def context_block(conn, actor, task, attempt):
     return block
 
 
-def materials_page(conn, actor, terms, limit, cursor, secret, task_id):
-    items = filter_sources(conn, actor, (terms or {}).get("materials") or [])
-    page_limit(limit)
-    start = 0
-    as_of = datetime.now(timezone.utc).isoformat()
-    keys = {"actor", "after", "kind", "task", "workspace"}
-    if cursor:
-        payload = _decode_cursor(cursor, secret, keys)
-        if (
-            payload["actor"] != str(actor["id"])
-            or payload["task"] != str(task_id)
-            or payload["kind"] != "materials"
-            or payload["workspace"] != str(actor["workspace_id"])
+def eligible_agents(conn, actor, task, assignment):
+    if (
+        actor["role"] != "executor"
+        or not is_live(task)
+        or task["status"] not in OPEN
+        or (assignment and assignment["active_attempt_id"])
+        or not can_assign_task(conn, actor, task)
+    ):
+        return None
+    materials = ((assignment or {}).get("terms") or {}).get("materials", [])
+    candidates = conn.execute(
+        """SELECT id, display_name FROM app_user
+           WHERE workspace_id=%s AND role='executor' AND state='active' ORDER BY id""",
+        (actor["workspace_id"],),
+    ).fetchall()
+    result = []
+    for candidate in candidates:
+        recipient = dict(actor, id=candidate["id"])
+        if can_read_terms(conn, recipient, task) and all(
+            material_visible(conn, recipient, task, m) for m in materials
         ):
-            fail(422, "INVALID_CURSOR")
-        start = payload["after"]
-        if not isinstance(start, int) or start < 0:
-            fail(422, "INVALID_CURSOR")
-    page = items[start : start + limit]
+            result.append({"id": str(candidate["id"]), "name": candidate["display_name"]})
+    return result
+
+
+def context_page(actor, task, kind, items, limit, cursor, secret, attempt_id, as_of):
+    # The signing key already binds the token and the current access revision.
+    scope = {
+        "actor": str(actor["id"]),
+        "task": str(task["id"]),
+        "kind": kind,
+        "version": task["version"],
+        "attempt": str(attempt_id) if attempt_id else None,
+    }
+    start = 0
+    if cursor:
+        try:
+            payload = _decode_cursor(cursor, secret, set(scope) | {"after", "as_of"})
+        except HTTPException:
+            fail(410, "RESET_REQUIRED")
+        if any(payload[k] != v for k, v in scope.items()):
+            fail(410, "RESET_REQUIRED")
+        start, as_of = payload["after"], payload["as_of"]
     nxt = start + limit
     truncated = nxt < len(items)
-    next_cursor = (
-        _encode_cursor(
-            {
-                "actor": str(actor["id"]),
-                "after": nxt,
-                "kind": "materials",
-                "task": str(task_id),
-                "workspace": str(actor["workspace_id"]),
-            },
-            secret,
-        )
-        if truncated
-        else None
-    )
     return {
-        "items": page,
-        "next_cursor": next_cursor,
+        "items": items[start:nxt],
+        "next_cursor": _encode_cursor(dict(scope, after=nxt, as_of=as_of), secret)
+        if truncated
+        else None,
         "truncated": truncated,
         "as_of": as_of,
     }
@@ -506,7 +522,7 @@ def get_task_context(conn, actor, args, secret):
         fail(422, "VALIDATION_ERROR")
     parts = [name for name in parts if name in PARTS]
     section = args.get("section")
-    if section is not None and section not in ("previous_attempts", "materials"):
+    if section is not None and section not in ("previous_attempts", "materials", "eligible_agents"):
         fail(422, "VALIDATION_ERROR")
     if args.get("cursor") and not section:
         fail(422, "VALIDATION_ERROR")
@@ -554,9 +570,29 @@ def get_task_context(conn, actor, args, secret):
             data["previous_attempts"] = page_attempts(
                 conn, actor, row, limit, cursor if section else None, secret, mine_only=True
             )
-    if section == "materials" or (section is None and "materials" in parts):
-        data["materials"] = materials_page(
-            conn, actor, terms, limit, cursor if section else None, secret, row["id"]
+    for name in ("materials", "eligible_agents"):
+        if section != name and (section or name not in parts):
+            continue
+        if name == "materials":
+            if not terms_ok:
+                continue
+            items = filter_sources(conn, actor, (terms or {}).get("materials", []))
+        else:
+            if not card:
+                continue
+            items = eligible_agents(conn, actor, row, assignment)
+            if items is None:
+                continue
+        data[name] = context_page(
+            actor,
+            row,
+            name,
+            items,
+            limit,
+            cursor,
+            secret,
+            data["attempt_id"],
+            args.get("as_of") or datetime.now(timezone.utc).isoformat(),
         )
     return data
 

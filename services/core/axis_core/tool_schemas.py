@@ -211,7 +211,7 @@ class GetTask(ContentPage):
     include: list[Literal["checklist", "assignment", "attempts", "comments", "history"]] | None = (
         None
     )
-    section: Literal["checklist", "assignment", "attempts", "comments", "history"] | None = None
+    section: Literal["checklist", "attempts", "comments", "history"] | None = None
 
 
 class GetTaskContext(ContentPage):
@@ -221,9 +221,7 @@ class GetTaskContext(ContentPage):
         list[Literal["terms", "context", "previous_attempts", "materials", "eligible_agents"]]
         | None
     ) = None
-    section: (
-        Literal["terms", "context", "previous_attempts", "materials", "eligible_agents"] | None
-    ) = None
+    section: Literal["previous_attempts", "materials", "eligible_agents"] | None = None
 
 
 class GetProjectContext(Strict):

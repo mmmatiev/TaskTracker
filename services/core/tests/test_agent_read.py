@@ -6,6 +6,7 @@ from fastapi import HTTPException
 
 from axis_core.agent_read import (
     context_block,
+    current_actor,
     parse_args,
     read,
     reduced_summary,
@@ -541,11 +542,22 @@ class AgentReadTests(unittest.TestCase):
         card = read(self.conn, self.actor, "get_task", {"task_id": sid(self.task_id)}, SECRET)
         self.assertIsNone(card["parent_id"])
         self.assertEqual(card["links"][0]["source_kind"], "owner_instruction")
+        receipt = dict(card)
         self.store["grants"] = [
             grant(self.agent_id, "read_task", "allow", "task", self.task_id, self.workspace_id)
         ]
         card = read(self.conn, self.actor, "get_task", {"task_id": sid(self.task_id)}, SECRET)
         self.assertEqual(card["links"], [])
+        from axis_core.agent_write import project_receipt
+
+        replay = project_receipt(
+            self.conn,
+            current_actor(self.conn, self.actor),
+            "update_task",
+            {"action": "patch"},
+            receipt,
+        )
+        self.assertEqual(replay["links"], [])
         history = read(
             self.conn,
             self.actor,

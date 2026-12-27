@@ -58,6 +58,7 @@ def exercise():
     agent_flow.client(agent_flow.reads(send))
     agent_flow.assignments(send)
     agent_flow.project_work(send)
+    agent_flow.delegation(send)
     agent_flow.lanes(send, session["user_id"])
 
     for profile in ("daily", "defense", "local"):

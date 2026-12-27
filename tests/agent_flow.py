@@ -612,3 +612,98 @@ def personal_move(send):
     private()
     require(send("GET", path)["project_id"] == project, "move did not commit")
     print("Private task before and after transfer inaccessible to both roles OK")
+
+
+def delegation(send):
+    project = send("POST", "/projects", {"name": "Delegation " + str(uuid.uuid4())[:8]}, 201)["id"]
+    path = "/projects/" + project + "/context"
+    read = grant("read_task", "project", project)
+    context = grant("read_project", "project", project)
+    manager, one = agent(
+        send,
+        "executor",
+        [read, grant("assign_task", "project", project), grant("create_task", "project", project)],
+    )
+    create = {
+        "title": "Assignment test",
+        "project_id": project,
+        "idempotency_key": str(uuid.uuid4()),
+    }
+    created = tool(one, "create_task", create)
+    tid = created["data"]["id"]
+    worker, two = agent(send, "executor", [read])
+    hidden, three = agent(send, "viewer", [read])
+    require(created == tool(one, "create_task", create), "unrelated grant broke replay")
+    query = {"task_id": tid, "parts": ["eligible_agents"], "limit": 1}
+
+    def candidates(token):
+        return tool(token, "get_task_context", query).get("eligible_agents")
+
+    for token in (two, three):
+        require(candidates(token) is None, "candidate directory disclosed")
+    page = candidates(one)
+    require(page["truncated"] and page["next_cursor"], "expected another executor")
+    following = dict(query, section="eligible_agents", cursor=page["next_cursor"])
+    more = tool(one, "get_task_context", following)["eligible_agents"]
+    people = page["items"] + more["items"]
+    require(
+        all(set(person) == {"id", "name"} for person in people)
+        and {person["id"] for person in people} == {manager, worker}
+        and not more["next_cursor"],
+        "executor filtering",
+    )
+    permissions(send, hidden, [])
+    tool(one, "get_task_context", following, "RESET_REQUIRED")
+    assigned = tool(
+        one,
+        "update_task",
+        {
+            "task_id": tid,
+            "expected_version": 1,
+            "idempotency_key": str(uuid.uuid4()),
+            "action": "assign",
+            "agent_id": worker,
+            "terms": {
+                "expected_result_md": "report",
+                "acceptance_criteria": ["complete"],
+                "materials": [],
+                "restrictions_md": "local",
+            },
+        },
+    )["data"]
+    require(candidates(one) is None, "live assignment is not delegable")
+    args = {
+        "task_id": tid,
+        "attempt_id": assigned["attempt"]["id"],
+        "expected_version": assigned["task"]["version"],
+        "idempotency_key": str(uuid.uuid4()),
+        "action": "accept",
+    }
+    accepted = tool(two, "accept_task", args)
+    require("project_context_version" not in accepted["data"]["attempt"], "hidden snapshot")
+    send("PUT", path, {"expected_version": 1, "content_md": "v2"})
+    permissions(send, worker, [read, context])
+    block = tool(two, "get_task_context", {"task_id": tid})["project_context"]
+    require(
+        block["used_version"] == 1 and block["current_version"] == 2,
+        "accept did not snapshot project",
+    )
+    start = dict(
+        args,
+        action="start",
+        idempotency_key=str(uuid.uuid4()),
+        expected_version=accepted["data"]["task"]["version"],
+    )
+    running = tool(two, "report_progress", start)
+    require(running["data"]["attempt"]["project_context_version"] == 1, "missing project revision")
+    permissions(send, worker, [read])
+    replay = tool(two, "report_progress", start)
+    require(
+        replay["operation_id"] == running["operation_id"]
+        and "project_context_version" not in replay["data"]["attempt"],
+        "stale replay projection",
+    )
+    permissions(send, manager, [read])
+    tool(one, "create_task", create, "NOT_FOUND")
+    tool(one, "get_task", {"task_id": "invalid"}, "VALIDATION_ERROR")
+    print("MCP candidate pages, selection, snapshot at acceptance and safe command replay OK")

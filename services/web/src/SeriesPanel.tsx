@@ -27,6 +27,7 @@ export function SeriesPanel({ task, csrf, zone, onChanged }: SeriesPanelProps) {
   const [scope, setScope] = useState<Scope>("one");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [reload, setReload] = useState(0);
   const [confirmSkip, setConfirmSkip] = useState(false);
   const anchor = task.series_local_date || task.plan_date || todayIn(zone);
   const blocked = seriesBlocked(task);
@@ -60,7 +61,7 @@ export function SeriesPanel({ task, csrf, zone, onChanged }: SeriesPanelProps) {
     return () => {
       ignore = true;
     };
-  }, [task.series_id, task.version, anchor]);
+  }, [task.series_id, reload, anchor]);
 
   function toggleWeekday(day: number) {
     setWeekdays((current) =>
@@ -159,6 +160,7 @@ export function SeriesPanel({ task, csrf, zone, onChanged }: SeriesPanelProps) {
         );
       }
       await onChanged();
+      setReload((n) => n + 1);
     } catch (reason) {
       setError(
         reason instanceof Error
@@ -187,6 +189,7 @@ export function SeriesPanel({ task, csrf, zone, onChanged }: SeriesPanelProps) {
       );
       setConfirmSkip(false);
       await onChanged();
+      setReload((n) => n + 1);
     } catch (reason) {
       setError(
         reason instanceof Error

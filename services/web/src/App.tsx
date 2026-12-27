@@ -393,7 +393,7 @@ export function App() {
 
   const [planningTask, setPlanningTask] = useState<Task | null>(null);
   const [calendarRevision, setCalendarRevision] = useState(0);
-  useWorkspaceEvents(Boolean(session), () => {
+  const offline = useWorkspaceEvents(Boolean(session), () => {
     if (panel === "settings") return;
     void refreshAll().catch((err: ApiError) => {
       if (err.status === 401) resetSession();
@@ -1806,6 +1806,11 @@ export function App() {
             >
               Проверить состояние
             </button>
+          </div>
+        )}
+        {offline && (
+          <div role="status" className="error banner">
+            Связь прервана. Данные могут устареть. Ждём подключения…
           </div>
         )}
         {error && (

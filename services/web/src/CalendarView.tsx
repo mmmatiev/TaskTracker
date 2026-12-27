@@ -1,7 +1,10 @@
+import { trapTab } from "./Modal";
 import {
   useEffect,
   useMemo,
+  useRef,
   useState,
+  type KeyboardEvent,
   type MouseEvent,
   type PointerEvent,
 } from "react";
@@ -167,6 +170,10 @@ export function CalendarView({
     minutes: number;
   } | null>(null);
   const [tick, setTick] = useState(0);
+  const [planTime, setPlanTime] = useState("09:00");
+  const sheet = useRef<HTMLDivElement>(null);
+  const editorOpen = Boolean(editor);
+  const confirmOpen = Boolean(confirm);
 
   const days = useMemo(() => {
     const start = week ? weekStartDay(day, weekStart) : day;
@@ -552,6 +559,15 @@ export function CalendarView({
     });
   }
 
+  function openSlot(targetDay: string, minutes: number) {
+    if (planningTask) {
+      void placeTask(planningTask, targetDay, minutes, 30);
+      return;
+    }
+    setFreeOpen(false);
+    setMenu({ day: targetDay, minutes, duration: 30 });
+  }
+
   function onColumnClick(targetDay: string, event: MouseEvent<HTMLDivElement>) {
     if ((event.target as HTMLElement).closest(".cal-event")) return;
     const rect = event.currentTarget.getBoundingClientRect();
@@ -559,12 +575,17 @@ export function CalendarView({
       0,
       Math.min(1410, Math.floor(((event.clientY - rect.top) / HOUR) * 2) * 30),
     );
-    if (planningTask) {
-      void placeTask(planningTask, targetDay, minutes, 30);
-      return;
-    }
-    setFreeOpen(false);
-    setMenu({ day: targetDay, minutes, duration: 30 });
+    openSlot(targetDay, minutes);
+  }
+
+  function onColumnKey(
+    targetDay: string,
+    event: KeyboardEvent<HTMLDivElement>,
+  ) {
+    if (event.target !== event.currentTarget) return;
+    if (event.key !== "Enter" && event.key !== " ") return;
+    event.preventDefault();
+    openSlot(targetDay, 9 * 60);
   }
 
   function beginResize(
@@ -635,6 +656,43 @@ export function CalendarView({
       setError(message(reason));
     }
   }
+
+  useEffect(() => {
+    if (!editorOpen && !confirmOpen) return;
+    const previous = document.activeElement as HTMLElement | null;
+    const root = sheet.current;
+    (
+      root?.querySelector<HTMLElement>("input, textarea, button") ?? root
+    )?.focus();
+    function onKey(event: globalThis.KeyboardEvent) {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        if (confirmOpen) setConfirm(null);
+        else setEditor(null);
+        return;
+      }
+      trapTab(event, root);
+    }
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      if (previous?.isConnected) previous.focus({ preventScroll: true });
+    };
+  }, [editorOpen, confirmOpen]);
+
+  useEffect(() => {
+    if (!menu && !freeOpen) return;
+    function onKey(event: globalThis.KeyboardEvent) {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      setMenu(null);
+      setFreeOpen(false);
+    }
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [menu, freeOpen]);
 
   const nowLocal = rfc3339ToLocal(new Date().toISOString(), zone);
   const nowMin = toMinutes(nowLocal.time);
@@ -713,6 +771,29 @@ export function CalendarView({
           <span>
             Выберите время для «<strong>{planningTask.title}</strong>»
           </span>
+          <label className="cal-plan-time">
+            Время
+            <input
+              type="time"
+              value={planTime}
+              onChange={(event) => setPlanTime(event.target.value)}
+            />
+          </label>
+          <button
+            type="button"
+            className="cal-button"
+            disabled={!planTime}
+            onClick={() =>
+              void placeTask(
+                planningTask,
+                day,
+                toMinutes(planTime.slice(0, 5)),
+                30,
+              )
+            }
+          >
+            Поставить
+          </button>
           <button
             type="button"
             className="cal-button cal-push"
@@ -733,6 +814,13 @@ export function CalendarView({
           }}
         >
           {freeLabel}
+        </button>
+        <button
+          type="button"
+          className="cal-button"
+          onClick={() => openSlot(day, 9 * 60)}
+        >
+          Выбрать время
         </button>
         <button
           type="button"
@@ -900,7 +988,11 @@ export function CalendarView({
             <div
               key={item}
               className="cal-col cal-owner"
+              tabIndex={0}
+              role="group"
+              aria-label={`${formatDay(item)}. Enter — выбрать время`}
               onClick={(event) => onColumnClick(item, event)}
+              onKeyDown={(event) => onColumnKey(item, event)}
             >
               {item === today ? (
                 <div
@@ -1008,6 +1100,24 @@ export function CalendarView({
                             placed.endMin,
                           )
                         }
+                        onKeyDown={(event) => {
+                          if (
+                            event.key !== "ArrowUp" &&
+                            event.key !== "ArrowDown"
+                          )
+                            return;
+                          event.preventDefault();
+                          event.stopPropagation();
+                          const next = Math.min(
+                            1440 - placed.startMin,
+                            Math.max(
+                              15,
+                              duration + (event.key === "ArrowDown" ? 15 : -15),
+                            ),
+                          );
+                          if (next !== duration)
+                            void resize(placed.interval, next);
+                        }}
                         onClick={(event) => event.stopPropagation()}
                       />
                     ) : null}
@@ -1053,6 +1163,8 @@ export function CalendarView({
           role="dialog"
           aria-modal="true"
           aria-labelledby="cal-editor-title"
+          tabIndex={-1}
+          ref={confirmOpen ? undefined : sheet}
         >
           <form
             onSubmit={(event) => {
@@ -1176,6 +1288,8 @@ export function CalendarView({
           role="dialog"
           aria-modal="true"
           aria-labelledby="cal-conflict-title"
+          tabIndex={-1}
+          ref={sheet}
         >
           <div className="cal-card">
             <h3 id="cal-conflict-title">Время занято</h3>

@@ -1,6 +1,14 @@
 import { SeriesPanel } from "./SeriesPanel";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { api, command, commandData, loadPages, query } from "./api";
+import {
+  api,
+  command,
+  commandData,
+  loadPage,
+  loadPages,
+  query,
+  withCursor,
+} from "./api";
 import { clearTaskDraft, loadTaskDraft, saveTaskDraft } from "./drafts";
 import { isHttpUrl, MarkdownView } from "./markdown";
 import { Modal } from "./Modal";
@@ -203,6 +211,8 @@ export function TaskEditor({
   const [preview, setPreview] = useState(false);
   const [wide, setWide] = useState(false);
   const [sections, setSections] = useState<Section[]>([]);
+  const [parentCursor, setParentCursor] = useState<string | null>(null);
+  const [nextParent, setNextParent] = useState<string | null>(null);
   const [parents, setParents] = useState<TaskSummary[]>([]);
   const [children, setChildren] = useState<TaskSummary[]>([]);
   const [checklist, setChecklist] = useState<ChecklistItem[]>([]);
@@ -229,6 +239,10 @@ export function TaskEditor({
   }
 
   function patchDraft(part: Partial<TaskDraft>) {
+    if (part.project_id !== undefined && part.project_id !== draft.project_id) {
+      setParents([]);
+      setParentCursor(null);
+    }
     const next = { ...draft, ...part };
     setDraft(next);
     saveTaskDraft(draftKey, next);
@@ -244,13 +258,6 @@ export function TaskEditor({
         )
       : [];
     list.sort((a, b) => a.position - b.position || a.id.localeCompare(b.id));
-    const siblings = await loadPages<TaskSummary>(
-      query("/tasks", {
-        limit: "100",
-        lifecycle: "active",
-        project_id: fresh.project_id ?? "inbox",
-      }),
-    );
     const nested = await loadPages<TaskSummary>(
       query("/tasks", { limit: "100", parent_id: id, lifecycle: "active" }),
     );
@@ -269,7 +276,6 @@ export function TaskEditor({
     const next = stored ?? draftFromTask(fresh, zone);
     setTask(fresh);
     setSections(list);
-    setParents(siblings.filter((item) => item.id !== id));
     setChildren(nested);
     setChecklist(items);
     setComments(notes);
@@ -292,11 +298,17 @@ export function TaskEditor({
     let cancelled = false;
     void loadPages<Section>(
       query("/projects/" + draft.project_id + "/sections", { limit: "100" }),
-    ).then((list) => {
-      if (cancelled) return;
-      list.sort((a, b) => a.position - b.position || a.id.localeCompare(b.id));
-      setSections(list);
-    });
+    )
+      .then((list) => {
+        if (cancelled) return;
+        list.sort(
+          (a, b) => a.position - b.position || a.id.localeCompare(b.id),
+        );
+        setSections(list);
+      })
+      .catch(() => {
+        if (!cancelled) setError("Не удалось загрузить разделы.");
+      });
     return () => {
       cancelled = true;
     };
@@ -304,19 +316,50 @@ export function TaskEditor({
 
   useEffect(() => {
     let cancelled = false;
-    void loadPages<TaskSummary>(
-      query("/tasks", {
-        limit: "100",
-        lifecycle: "active",
-        project_id: draft.project_id || "inbox",
-      }),
-    ).then((list) => {
-      if (!cancelled) setParents(list.filter((item) => item.id !== taskId));
+    const path = query("/tasks", {
+      limit: "100",
+      lifecycle: "active",
+      project_id: draft.project_id || "inbox",
+    });
+    async function fetchParents() {
+      const page = await loadPage<TaskSummary>(
+        parentCursor ? withCursor(path, parentCursor) : path,
+      );
+      if (cancelled) return;
+      setParents((current) => {
+        const items = new Map(
+          (parentCursor ? current : []).map((item) => [item.id, item]),
+        );
+        for (const item of page.items)
+          if (item.id !== taskId) items.set(item.id, item);
+        return [...items.values()];
+      });
+      setNextParent(page.next_cursor);
+    }
+    setNextParent(null);
+    void fetchParents().catch(() => {
+      if (!cancelled) setError("Не удалось загрузить список задач.");
     });
     return () => {
       cancelled = true;
     };
-  }, [draft.project_id, taskId]);
+  }, [draft.project_id, taskId, parentCursor]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const id = draft.parent_id;
+    if (!id || parents.some((parent) => parent.id === id)) return;
+    void api<Task>("/tasks/" + id)
+      .then((parent) => {
+        if (!cancelled) setParents((current) => [parent, ...current]);
+      })
+      .catch(() => {
+        if (!cancelled) setError("Не удалось загрузить родительскую задачу.");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [draft.parent_id, parents]);
 
   useEffect(() => {
     let cancelled = false;
@@ -925,6 +968,16 @@ export function TaskEditor({
               ))}
             </select>
           </label>
+          {nextParent && (
+            <button
+              type="button"
+              className="secondary"
+              disabled={busy}
+              onClick={() => setParentCursor(nextParent)}
+            >
+              Ещё родительские задачи
+            </button>
+          )}
           <DueFields
             legend="Срок"
             draft={draft.due}
@@ -1470,7 +1523,7 @@ export function TaskEditor({
                   </p>
                 ) : (
                   <SeriesPanel
-                    key={task.id + ":" + task.version}
+                    key={task.id}
                     task={task}
                     csrf={session.csrf_token}
                     zone={zone}

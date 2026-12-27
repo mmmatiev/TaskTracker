@@ -542,6 +542,11 @@ def get_settings(request: Request):
             "version": row["version"],
             "timezone": row["timezone"],
             "week_start": row["week_start"],
+            "inbox_open_count": conn.execute(
+                """SELECT count(*) AS n FROM task WHERE workspace_id=%s AND project_id IS NULL
+                   AND deleted_at IS NULL AND archived_at IS NULL AND status NOT IN ('done','cancelled')""",
+                (user["workspace_id"],),
+            ).fetchone()["n"],
             "work_hours": work_hours(conn, row["owner_id"]),
             "agents_suspended": row["agents_suspended"],
         }

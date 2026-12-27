@@ -22,6 +22,7 @@ export type Agent = {
 };
 
 export type Settings = {
+  inbox_open_count?: number;
   workspace_version: number;
   agents_suspended: boolean;
   timezone?: string;

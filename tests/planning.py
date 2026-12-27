@@ -4,7 +4,7 @@ import json
 import os
 import time
 import uuid
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from urllib.parse import urlencode
 
 from access import call
@@ -62,6 +62,32 @@ def exercise(cookie, csrf, session):
     send("PATCH", "/settings", patch)
     send("PATCH", "/settings", patch, 409)
     require(send("GET", "/settings")["work_hours"] == hours, "hours not saved")
+    today = datetime.now(timezone.utc).date()
+    probe = "Список дня " + str(uuid.uuid4())
+    rows = [
+        send(
+            "POST",
+            "/tasks",
+            {"title": probe, "plan_date": (today + timedelta(days=n)).isoformat()},
+            201,
+        )
+        for n in (-1, 0, 1)
+    ]
+    path = "/tasks?" + urlencode(
+        {"day": today.isoformat(), "timezone": "UTC", "q": probe, "limit": 1}
+    )
+    first_page = send("GET", path)
+    cursor = first_page["next_cursor"]
+    following = send("GET", path + "&cursor=" + cursor)
+    require(
+        {item["id"] for item in first_page["items"] + following["items"]}
+        == {rows[0]["id"], rows[1]["id"]}
+        and not following["truncated"],
+        "day filter or cursor mismatch",
+    )
+    send("GET", path.replace("UTC", "Europe/Moscow") + "&cursor=" + cursor, status=422)
+    send("GET", path.replace("UTC", "No/SuchZone"), status=422)
+    print("Today, overdue, pagination and timezone OK")
     day = date.today() + timedelta(days=2)
     day_str = day.isoformat()
     owner = session["user_id"]

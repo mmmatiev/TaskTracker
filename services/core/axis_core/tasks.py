@@ -5,6 +5,7 @@ import hmac
 import json
 import uuid
 from datetime import date, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Request, Response
 from psycopg.types.json import Jsonb
@@ -66,6 +67,18 @@ def parse_plan_date(value):
     if parsed.isoformat() != value:
         fail(422, "VALIDATION_ERROR")
     return parsed
+
+
+def parse_timezone(value):
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value or "\x00" in value or len(value) > 64:
+        fail(422, "VALIDATION_ERROR")
+    try:
+        ZoneInfo(value)
+    except (ZoneInfoNotFoundError, ValueError, KeyError):
+        fail(422, "VALIDATION_ERROR")
+    return value
 
 
 def parse_bound(value):
@@ -697,6 +710,8 @@ def list_filters(
     due_until,
     lifecycle,
     priority,
+    day=None,
+    timezone_name=None,
 ):
     if lifecycle is None:
         lifecycle = "active"
@@ -718,6 +733,11 @@ def list_filters(
         parse_uuid(assignee_id, 422)
     parse_bound(due_from)
     parse_bound(due_until)
+    if day is not None:
+        parse_plan_date(day)
+        parse_timezone(timezone_name or "UTC")
+    elif timezone_name is not None:
+        parse_timezone(timezone_name)
     return lifecycle
 
 
@@ -766,6 +786,17 @@ def apply_task_filters(sql, args, filters):
         else:
             sql += " AND ((task.due_date IS NOT NULL AND task.due_date<%s) OR (task.due_at IS NOT NULL AND task.due_at<%s))"
             args.extend((due_until, datetime.combine(due_until, datetime.min.time(), timezone.utc)))
+    day = parse_plan_date(filters.get("day")) if filters.get("day") else None
+    if day is not None:
+        zone = parse_timezone(filters.get("timezone") or "UTC")
+        today = datetime.now(timezone.utc).astimezone(ZoneInfo(zone)).date()
+        due_day = "coalesce(task.due_date, (task.due_at AT TIME ZONE %s)::date)"
+        sql += f" AND (task.plan_date = %s OR {due_day} = %s"
+        args.extend((day, zone, day))
+        if day == today:
+            sql += f" OR (task.status NOT IN ('done','cancelled') AND (task.plan_date < %s OR {due_day} < %s))"
+            args.extend((today, zone, today))
+        sql += ")"
     return sql, args
 
 
@@ -810,6 +841,8 @@ def list_tasks(
     lifecycle="active",
     priority=None,
     secret="",
+    day=None,
+    timezone_name=None,
 ):
     page_limit(limit)
     lifecycle = list_filters(
@@ -823,7 +856,11 @@ def list_tasks(
         due_until,
         lifecycle,
         priority,
+        day,
+        timezone_name,
     )
+    if day is not None and timezone_name is None:
+        timezone_name = "UTC"
     actor = prepare_actor(conn, actor_id, True)
     secret = secret or str(actor["id"])
     wid = actor["workspace_id"]
@@ -836,6 +873,7 @@ def list_tasks(
         "after_id",
         "as_of",
         "assignee_id",
+        "day",
         "due_from",
         "due_until",
         "lifecycle",
@@ -846,6 +884,7 @@ def list_tasks(
         "revision",
         "section_id",
         "status",
+        "timezone",
         "workspace",
     }
     filters = {
@@ -859,6 +898,8 @@ def list_tasks(
         "due_until": due_until,
         "lifecycle": lifecycle,
         "priority": priority,
+        "day": day,
+        "timezone": timezone_name if day is not None else None,
     }
     if cursor:
         payload = _decode_cursor(cursor, secret, keys)
@@ -1217,6 +1258,8 @@ def get_tasks(
     due_until: str | None = None,
     lifecycle: str | None = None,
     priority: str | None = None,
+    day: str | None = None,
+    timezone: str | None = None,
 ):
     with db.connection() as conn:
         user = owner(conn, request)
@@ -1236,6 +1279,8 @@ def get_tasks(
             lifecycle,
             priority,
             request.cookies["__Host-axis_session"],
+            day,
+            timezone,
         )
 
 

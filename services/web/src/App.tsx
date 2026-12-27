@@ -145,7 +145,6 @@ export function App() {
   const viewSeq = useRef(0);
   const viewPath = useRef("");
   const viewKind = useRef<"tasks" | "search">("tasks");
-  const allTasksLoaded = useRef(false);
   const allTasksSeq = useRef(0);
   const [filters, setFilters] = useState<TaskFilters>(emptyFilters());
   const [quick, setQuick] = useState("");
@@ -200,9 +199,7 @@ export function App() {
           )),
     );
   }, [projects, archivedView, search]);
-  const inboxCount = (
-    allTasksLoaded.current ? allTasks : panel === "inbox" ? tasks : []
-  ).filter((item) => !item.project_id && isOpen(item)).length;
+  const inboxCount = settings?.inbox_open_count ?? 0;
   const workspace =
     panel === "today" ||
     panel === "inbox" ||
@@ -233,7 +230,6 @@ export function App() {
     );
     if (seq !== allTasksSeq.current) return active;
     setAllTasks(active);
-    allTasksLoaded.current = true;
     return active;
   }
 
@@ -241,6 +237,8 @@ export function App() {
     nextPanel = panel,
     nextProject = projectId,
     nextFilters = filters,
+    nextDay = day,
+    nextZone = zone,
   ) {
     const common = {
       limit: "100",
@@ -292,6 +290,17 @@ export function App() {
         : nextPanel === "projects"
           ? (nextProject ?? undefined)
           : nextFilters.project_id || undefined;
+    if (nextPanel === "today") {
+      return {
+        kind: "tasks" as const,
+        path: query("/tasks", {
+          limit: "100",
+          lifecycle: "active",
+          day: nextDay || todayIso(nextZone),
+          timezone: nextZone,
+        }),
+      };
+    }
     return {
       kind: "tasks" as const,
       path: query("/tasks", {
@@ -317,9 +326,17 @@ export function App() {
     nextPanel = panel,
     nextProject = projectId,
     nextFilters = filters,
+    nextDay = day,
+    nextZone = zone,
   ) {
     const seq = ++viewSeq.current;
-    const request = viewRequest(nextPanel, nextProject, nextFilters);
+    const request = viewRequest(
+      nextPanel,
+      nextProject,
+      nextFilters,
+      nextDay,
+      nextZone,
+    );
     viewPath.current = request.path;
     viewKind.current = request.kind;
     let page;
@@ -385,9 +402,9 @@ export function App() {
   });
   async function refreshAll() {
     setCalendarRevision((v) => v + 1);
-    await refreshAgents();
+    const config = await refreshAgents();
     const all = await refreshProjects();
-    if (panel === "agents" || workspace) await loadAllTasks();
+    if (panel === "agents") await loadAllTasks();
     const live = all.filter((item) => item.status !== "archived");
     if (!grantProject && live[0]) setGrantProject(live[0].id);
     if (projectId && all.some((item) => item.id === projectId)) {
@@ -399,7 +416,14 @@ export function App() {
       setProject(fresh);
       setSections(list);
     }
-    if (workspace && panel !== "today") await loadViewTasks();
+    if (workspace)
+      await loadViewTasks(
+        panel,
+        projectId,
+        filters,
+        day,
+        defaultTimeZone(config.timezone),
+      );
   }
 
   function openTask(id: string) {
@@ -429,8 +453,15 @@ export function App() {
         setSession(value);
         const config = await refreshAgents();
         const all = await refreshProjects();
-        setDay(todayIso(defaultTimeZone(config.timezone)));
-        await loadAllTasks();
+        const today = todayIso(defaultTimeZone(config.timezone));
+        setDay(today);
+        await loadViewTasks(
+          "today",
+          null,
+          emptyFilters(),
+          today,
+          defaultTimeZone(config.timezone),
+        );
         const first = all.find((item) => item.status !== "archived");
         if (first) setGrantProject(first.id);
         const linked = hashTask();
@@ -577,6 +608,9 @@ export function App() {
           setPanel("today");
           setMode(tiny ? "list" : "both");
           if (!day) setDay(todayIso(zone));
+          void run(async () => {
+            await loadViewTasks("today");
+          });
         }
         setNavOpen(false);
         setFocusTarget("quick-title");
@@ -630,7 +664,6 @@ export function App() {
     setTasks([]);
     setTasksCursor(null);
     setAllTasks([]);
-    allTasksLoaded.current = false;
     viewSeq.current += 1;
     allTasksSeq.current += 1;
     setEditor(null);
@@ -696,12 +729,14 @@ export function App() {
       setSession(next);
       const config = await refreshAgents();
       const all = await refreshProjects();
-      setDay(todayIso(defaultTimeZone(config.timezone)));
+      const today = todayIso(defaultTimeZone(config.timezone));
+      const nextZone = defaultTimeZone(config.timezone);
+      setDay(today);
       const first = all.find((item) => item.status !== "archived");
       if (first) setGrantProject(first.id);
       setPanel("today");
       setMode("both");
-      await loadAllTasks();
+      await loadViewTasks("today", null, emptyFilters(), today, nextZone);
       const linked = hashTask();
       if (linked) openTask(linked);
     });
@@ -1055,9 +1090,10 @@ export function App() {
     setPanel(next);
     setNavOpen(false);
     if (next === "today") {
-      setDay(todayIso(zone));
+      const today = todayIso(zone);
+      setDay(today);
       setMode("both");
-      if (!allTasksLoaded.current) await loadAllTasks();
+      await loadViewTasks("today", projectId, filters, today, zone);
       return;
     }
     if (next === "projects") {
@@ -1072,7 +1108,6 @@ export function App() {
         setTasks([]);
         setTasksCursor(null);
       }
-      if (!allTasksLoaded.current) await loadAllTasks();
       return;
     }
     if (
@@ -1083,7 +1118,6 @@ export function App() {
       next === "trash"
     ) {
       await loadViewTasks(next, projectId, filters);
-      if (!allTasksLoaded.current) await loadAllTasks();
     }
     if (next === "agents") await loadAllTasks();
   }
@@ -1103,12 +1137,7 @@ export function App() {
     );
     if (!created?.id) throw new Error("Не удалось создать задачу.");
     setQuick("");
-    if (panel === "today") {
-      await loadAllTasks();
-      return created;
-    }
-    await loadViewTasks();
-    if (allTasksLoaded.current) await loadAllTasks();
+    await Promise.all([loadViewTasks(), refreshAgents()]);
     if (projectId && panel === "projects") await openProject(projectId);
     return created;
   }
@@ -1256,6 +1285,9 @@ export function App() {
       setPanel("today");
       setMode(tiny ? "list" : "both");
       if (!day) setDay(clockToday);
+      void run(async () => {
+        await loadViewTasks("today");
+      });
     }
     setNavOpen(false);
     setFocusTarget("quick-title");
@@ -1290,7 +1322,7 @@ export function App() {
       title={pageTitle}
       subtitle={listSubtitle}
       panel={panel}
-      tasks={panel === "today" ? allTasks : tasks}
+      tasks={tasks}
       sections={panel === "projects" ? sections : []}
       projects={projects}
       agents={agents}
@@ -1312,8 +1344,16 @@ export function App() {
         (panel !== "projects" || project?.status !== "archived")
       }
       showSections={panel === "projects"}
-      hasMore={panel === "today" ? false : Boolean(tasksCursor)}
-      onDay={setDay}
+      hasMore={Boolean(tasksCursor)}
+      onDay={(next) => {
+        setDay(next);
+        if (panel === "today")
+          void run(() =>
+            loadViewTasks("today", projectId, filters, next, zone).then(
+              () => undefined,
+            ),
+          );
+      }}
       onFilters={(next) => {
         setFilters(next);
         if (panel === "today") return;
@@ -2044,7 +2084,14 @@ export function App() {
                 settings={settings}
                 revision={calendarRevision}
                 day={day || clockToday}
-                onDay={setDay}
+                onDay={(next) => {
+                  setDay(next);
+                  void run(() =>
+                    loadViewTasks("today", projectId, filters, next, zone).then(
+                      () => undefined,
+                    ),
+                  );
+                }}
                 onOpen={openTask}
                 onChanged={refreshAll}
                 planningTask={planningTask}
@@ -2363,6 +2410,14 @@ export function App() {
             closeEditor();
             setPlanningTask(task);
             setDay(task.plan_date || clockToday);
+            void run(async () => {
+              await loadViewTasks(
+                "today",
+                null,
+                filters,
+                task.plan_date || clockToday,
+              );
+            });
             setMode(tiny ? "calendar" : "both");
             setPanel("today");
           }}

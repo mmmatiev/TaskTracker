@@ -19,8 +19,8 @@ request_id = ContextVar("request_id", default=None)
 operation_id = ContextVar("operation_id", default=None)
 
 
-def connection():
-    return psycopg.connect(
+def connection(*, recovery=False):
+    conn = psycopg.connect(
         host="postgres",
         dbname="axis",
         user="axis_core",
@@ -30,6 +30,16 @@ def connection():
         connect_timeout=3,
         row_factory=dict_row,
     )
+    try:
+        if (
+            not recovery
+            and conn.execute("SELECT 1 FROM workspace WHERE recovery_pending").fetchone()
+        ):
+            raise HTTPException(503, "UNAVAILABLE")
+    except Exception:
+        conn.close()
+        raise
+    return conn
 
 
 def audit(conn, actor_id, action, target_id=None):

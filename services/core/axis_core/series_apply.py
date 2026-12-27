@@ -491,7 +491,13 @@ def _load_occurrence(conn, series_id, day, lock=False):
 def _task_row(conn, task_id):
     if task_id is None:
         return None
-    return conn.execute("SELECT * FROM task WHERE id=%s", (task_id,)).fetchone()
+    return conn.execute(
+        """SELECT t.*,
+      EXISTS(SELECT 1 FROM checklist_item WHERE task_id=t.id) OR
+      EXISTS(SELECT 1 FROM task_comment WHERE task_id=t.id) AS has_notes
+      FROM task t WHERE t.id=%s""",
+        (task_id,),
+    ).fetchone()
 
 
 def _remember_override(conn, occurrence):

@@ -1263,6 +1263,15 @@ def get_tasks(
 ):
     with db.connection() as conn:
         user = owner(conn, request)
+        if day and not cursor:
+            from axis_core.series_apply import materialize_visible
+
+            visible_day = parse_plan_date(day)
+            if visible_day == date.max:
+                fail(422, "VALIDATION_ERROR")
+            materialize_visible(
+                conn, user["workspace_id"], visible_day, visible_day + timedelta(days=1)
+            )
         return list_tasks(
             conn,
             user["user_id"],

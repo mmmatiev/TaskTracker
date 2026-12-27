@@ -26,8 +26,9 @@ async def postgres():
         connect_timeout=3,
     ) as conn:
         async with conn.cursor() as cur:
-            await cur.execute("SELECT 1")
-            await cur.fetchone()
+            await cur.execute("SELECT 1 FROM workspace WHERE recovery_pending")
+            if await cur.fetchone():
+                raise RuntimeError("Database awaiting readmission")
 
 
 async def redis_check():

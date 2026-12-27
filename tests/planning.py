@@ -222,7 +222,14 @@ def exercise(cookie, csrf, session):
     require(send("GET", path + "/checklist")["items"][0]["checked"], "own check lost")
     require(not send("GET", other_path + "/checklist")["items"][0]["checked"], "shared checklist")
     require(send("GET", other_path)["plan_date"] == second["plan_date"], "shared plan")
-    print("Series expansion and independent occurrences OK")
+    series = send("GET", "/series/" + first["series_id"])
+    send(
+        "POST",
+        "/series/" + first["series_id"] + "/stop",
+        {"expected_version": series["version"], "effective_from": second["series_local_date"]},
+    )
+    require(send("GET", other_path)["archived_at"] is None, "checklist-only exception archived")
+    print("Series expansion, independent occurrences and checklist-only exception OK")
     stop_generated_series(send, day, day_str)
     retry_rejected_and_lost_result(send)
     expand_beyond_twenty_series(send, day_str)

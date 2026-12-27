@@ -5,7 +5,7 @@ import os
 import secrets
 
 from access import call, verify_token
-from smoke import compose, execute, require
+from smoke import compose, execute, readiness, require
 
 REDIS_STATE = r"""
 import json
@@ -134,6 +134,11 @@ def exercise():
     )
     output = cli("axis_core.recovery", "quarantine", second)
     require("Quarantine complete" in output, "quarantine did not finish")
+    compose("up", "-d", "--no-deps", "--wait", "core")
+
+    readiness("postgres")
+    call("GET", "/session", 503, cookie=cookie)
+    print("Quarantine blocked premature Core startup OK")
     readmit = compose(
         "run", "--rm", "--no-deps", "-T", "core", "python", "-m", "axis_core.recovery", "readmit"
     )

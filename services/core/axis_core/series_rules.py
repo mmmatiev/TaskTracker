@@ -333,7 +333,7 @@ def same_content(task, template, links):
 
 
 def pristine_instance(task, occurrence, template, links, active_attempt=False):
-    """Unedited generated instance. Checklist rows are not part of this comparison."""
+    """Only pristine generated instances may be retired or rewritten."""
     if active_attempt or occurrence.get("override") or occurrence.get("state") == "skipped":
         return False
     if task is None:
@@ -341,6 +341,11 @@ def pristine_instance(task, occurrence, template, links, active_attempt=False):
     if task.get("status") != "planned" or task.get("deleted_at") is not None:
         return False
     if task.get("archived_at") is not None and occurrence.get("state") != "superseded":
+        return False
+    if task.get("has_notes") or any(
+        task.get(key) is not None
+        for key in ("parent_id", "due_date", "due_at", "available_from_date", "available_from_at")
+    ):
         return False
     if task.get("plan_date") != occurrence.get("occurrence_date"):
         return False

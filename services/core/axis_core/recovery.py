@@ -1,4 +1,4 @@
-"""Post-restore quarantine and explicit operator readmission. No schema change."""
+"""Post-restore quarantine and explicit operator readmission. Requires revision 007."""
 
 import argparse
 import secrets
@@ -13,11 +13,14 @@ def _count(conn, sql):
 
 
 def snapshot(conn):
-    workspace = conn.execute("SELECT id, agents_suspended FROM workspace").fetchone()
+    workspace = conn.execute(
+        "SELECT id, agents_suspended, recovery_pending FROM workspace"
+    ).fetchone()
     if not workspace:
         raise ValueError("Workspace does not exist")
     return {
         "workspace_id": workspace["id"],
+        "pending": workspace["recovery_pending"],
         "agents_suspended": workspace["agents_suspended"],
         "live_tokens": _count(
             conn, "SELECT count(*) AS n FROM agent_token WHERE revoked_at IS NULL"
@@ -40,7 +43,7 @@ def quarantine_db(conn, password):
         raise ValueError("Workspace does not exist")
     wid = workspace["id"]
     conn.execute(
-        """UPDATE workspace SET agents_suspended=true, version=version+1,
+        """UPDATE workspace SET agents_suspended=true, recovery_pending=true, version=version+1,
            access_revision=access_revision+1 WHERE id=%s""",
         (wid,),
     )
@@ -68,13 +71,17 @@ def readmit_db(conn):
     conn.execute("SELECT id FROM workspace FOR UPDATE")
     state = snapshot(conn)
     if (
-        not state["agents_suspended"]
+        not state["pending"]
+        or not state["agents_suspended"]
         or state["live_tokens"]
         or state["live_sessions"]
         or state["mcp_contexts"]
         or state["active_agents"]
     ):
         raise ValueError("Quarantine is incomplete")
+    conn.execute(
+        "UPDATE workspace SET recovery_pending=false WHERE id=%s", (state["workspace_id"],)
+    )
     conn.execute(
         """INSERT INTO audit_event (workspace_id, actor_id, actor_type, action)
            VALUES (%s, NULL, 'system', 'recovery_readmitted')""",
@@ -84,14 +91,14 @@ def readmit_db(conn):
 
 
 def quarantine(password):
-    with connection() as conn:
+    with connection(recovery=True) as conn:
         state = quarantine_db(conn, password)
     dropped = cache.drop()
     return state, dropped
 
 
 def readmit():
-    with connection() as conn:
+    with connection(recovery=True) as conn:
         return readmit_db(conn)
 
 

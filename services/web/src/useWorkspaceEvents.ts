@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 
-export function useWorkspaceEvents(enabled: boolean, onChange: () => void) {
+export function useWorkspaceEvents(
+  enabled: boolean,
+  onChange: () => Promise<boolean>,
+) {
   const [lost, setLost] = useState(false);
   const callback = useRef(onChange);
   callback.current = onChange;
@@ -49,5 +52,20 @@ export function useWorkspaceEvents(enabled: boolean, onChange: () => void) {
       window.clearTimeout(timer);
     };
   }, [enabled]);
+  useEffect(() => {
+    if (!enabled || !lost) return;
+    let cancelled = false;
+    let delay = 15000;
+    let timer = window.setTimeout(poll, delay);
+    async function poll() {
+      const ok = await callback.current();
+      delay = ok ? 15000 : Math.min(120000, delay * 2);
+      if (!cancelled) timer = window.setTimeout(poll, delay);
+    }
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [enabled, lost]);
   return enabled && lost;
 }

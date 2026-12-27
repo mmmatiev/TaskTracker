@@ -9,6 +9,7 @@ class FakeConn:
     def __init__(self, **state):
         self.workspace = {
             "id": uuid4(),
+            "recovery_pending": state.get("recovery_pending", False),
             "agents_suspended": state.get("agents_suspended", False),
         }
         self.live_tokens = state.get("live_tokens", 1)
@@ -40,6 +41,7 @@ class FakeConn:
             self._row = None
             if text.startswith("UPDATE workspace SET agents_suspended=true"):
                 self.workspace["agents_suspended"] = True
+                self.workspace["recovery_pending"] = True
             elif text.startswith("UPDATE app_user SET state='suspended'"):
                 self.active_agents = 0
             elif text.startswith("UPDATE agent_token SET revoked_at"):
@@ -96,6 +98,7 @@ class RecoverySqlTests(unittest.TestCase):
         state = recovery.readmit_db(
             FakeConn(
                 agents_suspended=True,
+                recovery_pending=True,
                 live_tokens=0,
                 live_sessions=0,
                 mcp_contexts=0,
@@ -108,6 +111,7 @@ class RecoverySqlTests(unittest.TestCase):
     def test_readmit_keeps_agents_paused(self):
         conn = FakeConn(
             agents_suspended=True,
+            recovery_pending=True,
             live_tokens=0,
             live_sessions=0,
             mcp_contexts=0,

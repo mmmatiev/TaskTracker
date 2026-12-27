@@ -352,6 +352,7 @@ export function App() {
     if (seq !== viewSeq.current) return [];
     const list = tasksFromPage(request.kind, page.items);
     setTasks(list);
+    setLastRefresh(new Date());
     setTasksCursor(page.next_cursor);
     return list;
   }
@@ -393,12 +394,16 @@ export function App() {
 
   const [planningTask, setPlanningTask] = useState<Task | null>(null);
   const [calendarRevision, setCalendarRevision] = useState(0);
+  const [lastRefresh, setLastRefresh] = useState<Date | null>(null);
   const offline = useWorkspaceEvents(Boolean(session), () => {
-    if (panel === "settings") return;
-    void refreshAll().catch((err: ApiError) => {
-      if (err.status === 401) resetSession();
-      else setError(err.message);
-    });
+    if (panel === "settings") return Promise.resolve(true);
+    return refreshAll()
+      .then(() => true)
+      .catch((err: ApiError) => {
+        if (err.status === 401) resetSession();
+        else setError(err.message);
+        return false;
+      });
   });
   async function refreshAll() {
     setCalendarRevision((v) => v + 1);
@@ -1810,7 +1815,10 @@ export function App() {
         )}
         {offline && (
           <div role="status" className="error banner">
-            Связь прервана. Данные могут устареть. Ждём подключения…
+            Связь прервана. Данные могут устареть.{" "}
+            {lastRefresh &&
+              "Последнее обновление в " +
+                lastRefresh.toLocaleTimeString("ru-RU")}
           </div>
         )}
         {error && (

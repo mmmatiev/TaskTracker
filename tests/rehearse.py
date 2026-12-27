@@ -2,6 +2,7 @@
 
 import os
 import access
+import agent_flow
 import projects
 import planning
 import recovery
@@ -51,6 +52,7 @@ def exercise():
     projects.exercise(db, cookie, csrf, session)
     planning.exercise(cookie, csrf, session)
     tasks.exercise(db, cookie, csrf, session)
+    agent_flow.handshake(agent_flow.owner(cookie, csrf))
 
     for profile in ("daily", "defense", "local"):
         os.environ["AXIS_PROFILE"] = profile

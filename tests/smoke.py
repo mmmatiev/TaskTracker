@@ -79,14 +79,14 @@ def routes(profile):
     headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
     request("/mcp", 401, data=payload, headers=headers)
     request(
-        "/mcp", 503, data=payload, headers={**headers, "Authorization": "Bearer synthetic-test"}
+        "/mcp", 401, data=payload, headers={**headers, "Authorization": "Bearer synthetic-test"}
     )
     for path in ["/internal/v1/auth/agent-context", "/ready", "/live"]:
         request(path, 404)
 
 
 def check_mtls():
-    # The internal app has no operations at this stage. HTTP 404 proves TLS succeeded.
+    # Only the MCP client reaches the HTTP-level Bearer check.
     print(
         execute(
             "mcp",
@@ -100,14 +100,14 @@ for identity in ['client', None, 'tls']:
         context.load_cert_chain(f'/run/axis/{identity}.crt', f'/run/axis/{identity}.key')
     conn = http.client.HTTPSConnection('core', 8446, timeout=5, context=context)
     try:
-        conn.request('POST', '/internal/v1/auth/agent-context', '{}')
+        conn.request('POST', '/internal/v1/auth/agent-context', '{}', {'Content-Type':'application/json'})
         code = conn.getresponse().status
     except (ssl.SSLError, ConnectionResetError, http.client.RemoteDisconnected):
         if identity == 'client':
             raise
         print('8446 rejected', identity or 'no certificate')
     else:
-        if identity != 'client' or code != 404:
+        if identity != 'client' or code != 401:
             raise RuntimeError(f'unexpected mTLS response for {identity}: {code}')
         print('8446 accepted MCP client certificate')
     finally:

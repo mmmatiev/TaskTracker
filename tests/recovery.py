@@ -97,14 +97,9 @@ def exercise():
     verify_token(reader_token, 200)
     verify_token(writer_token, 200)
     send(cookie, csrf, "GET", "/projects/" + project["id"])
-    db(
-        """INSERT INTO mcp_auth_context
-           (id,workspace_id,token_id,user_id,context_verifier,service_identity,
-            requested_operation,expires_at)
-           SELECT gen_random_uuid(), t.workspace_id, t.id, t.user_id, 'recovery-context',
-                  'mcp', 'initialize', now()+interval '50 seconds'
-           FROM agent_token t WHERE t.revoked_at IS NULL LIMIT 1"""
-    )
+    from agent_flow import rpc
+
+    rpc(reader_token, "ping")
     require(db("SELECT count(*) FROM mcp_auth_context") == "1", "mcp context was not stored")
     cache_cmd("seed")
     before = json.loads(cache_cmd("inspect"))

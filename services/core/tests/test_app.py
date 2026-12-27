@@ -22,8 +22,11 @@ class BootstrapTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(error.exception.status_code, 404)
 
     def test_listener_routes_are_separate(self):
-        self.assertEqual(internal_app.routes, [])
-        self.assertNotIn("/internal/v1", {r.path for r in public_app.routes})
+        self.assertEqual(
+            {r.path for r in internal_app.routes},
+            {"/internal/v1/auth/agent-context", "/internal/v1/commands/{operation}"},
+        )
+        self.assertFalse(any(r.path.startswith("/internal/") for r in public_app.routes))
 
 
 if __name__ == "__main__":

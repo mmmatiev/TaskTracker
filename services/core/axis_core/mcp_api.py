@@ -1,0 +1,114 @@
+"""Private listener. Only a client of the dedicated MCP certificate authority reaches it."""
+
+import os
+
+from fastapi import APIRouter, HTTPException, Request
+
+from axis_core import agent_auth, db, projects, tool_schemas
+
+router = APIRouter()
+HANDSHAKE = {"initialize", "notifications/initialized", "ping", "list_tools"}
+WRITES = {"create_task", "update_task", "accept_task", "report_progress"}
+ENABLED = frozenset()
+
+
+def credential(request, scheme):
+    auth = request.headers.get("authorization", "")
+    prefix = scheme + " "
+    if not auth.startswith(prefix) or not auth[len(prefix) :]:
+        raise HTTPException(401, "UNAUTHENTICATED")
+    return auth[len(prefix) :]
+
+
+def allowed_tools(actor, grants):
+    tools = {
+        "get_my_tasks",
+        "get_task",
+        "get_task_context",
+        "search",
+        "get_schedule",
+        "find_free_time",
+    }
+    permissions = {g["permission"] for g in grants if g["effect"] == "allow"}
+    if "read_project" in permissions:
+        tools.add("get_project_context")
+    if actor["role"] == "viewer":
+        return sorted(tools & ENABLED)
+    if "create_task" in permissions:
+        tools.add("create_task")
+    if "change_due" in permissions or "assign_task" in permissions:
+        tools.add("update_task")
+    if actor["role"] == "executor":
+        tools.update({"accept_task", "report_progress", "update_task"})
+    return sorted(tools & ENABLED)
+
+
+def enforce_quota(conn, actor, operation):
+    # Count short-lived contexts across replicas. The current request is already inserted.
+    uid = actor["id"]
+    conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,2))", (str(uid),))
+    counts = conn.execute(
+        """SELECT count(*) AS total,
+      count(*) FILTER(WHERE requested_operation=ANY(%s)) AS writes,
+      count(*) FILTER(WHERE requested_operation='create_task') AS creates
+      FROM mcp_auth_context WHERE user_id=%s AND expires_at>clock_timestamp()""",
+        (list(WRITES), uid),
+    ).fetchone()
+    if (
+        counts["total"] > 60
+        or (operation in WRITES and counts["writes"] > 10)
+        or (operation == "create_task" and counts["creates"] > 5)
+    ):
+        raise HTTPException(429, "RATE_LIMITED")
+
+
+@router.post("/internal/v1/auth/agent-context")
+def context(request: Request, body: dict):
+    secret = credential(request, "Bearer")
+    operation = body.get("requested_operation")
+    if (
+        set(body) != {"requested_operation"}
+        or not isinstance(operation, str)
+        or (operation not in HANDSHAKE and operation not in tool_schemas.TOOLS)
+    ):
+        raise HTTPException(422, "VALIDATION_ERROR")
+    with db.connection() as conn:
+        raw, expiry, actor = agent_auth.issue(conn, secret, operation)
+        if os.getenv("AXIS_PROFILE") == "daily":
+            enforce_quota(conn, actor, operation)
+        tools = allowed_tools(actor, projects.grants_for(conn, actor["id"]))
+        data = {
+            "context_id": raw,
+            "expires_at": expiry,
+            "effective_role": actor["role"],
+            "allowed_tools": tools,
+            "access_revision": actor["access_revision"],
+        }
+        if operation == "list_tools":
+            data["tools"] = [tool_schemas.TOOLS[name] for name in tools]
+        return data
+
+
+@router.post("/internal/v1/commands/{operation}")
+def command(operation: str, request: Request, body: dict):
+    raw = credential(request, "Context")
+    if operation not in ENABLED:
+        raise HTTPException(404, "NOT_FOUND")
+    if set(body) != {"arguments"}:
+        raise HTTPException(422, "VALIDATION_ERROR")
+    with db.connection() as conn:
+        actor, secret = agent_auth.resolve(conn, raw, operation, operation in WRITES)
+        args = tool_schemas.validate(operation, body["arguments"])
+        if os.getenv("AXIS_PROFILE") == "daily" and not any(
+            conn.execute(
+                "SELECT pg_try_advisory_xact_lock(hashtextextended(%s,%s)) AS ok",
+                (str(actor["id"]), slot),
+            ).fetchone()["ok"]
+            for slot in (3, 4)
+        ):
+            raise HTTPException(429, "RATE_LIMITED")
+        return dispatch(conn, actor, request, operation, args, secret)
+
+
+def dispatch(conn, actor, request, operation, args, secret):
+    raise HTTPException(404, "NOT_FOUND")

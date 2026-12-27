@@ -1,7 +1,7 @@
 """Public HTTP response contract. Never echo input values or database exceptions."""
 
 import time
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import psycopg
 from fastapi.exceptions import RequestValidationError
@@ -59,10 +59,15 @@ def error(status, code, details=None):
     )
 
 
-def install(app):
+def install(app, *, internal=False):
     @app.middleware("http")
     async def headers(request, call_next):
         rid = uuid4()
+        if internal:
+            try:
+                rid = UUID(request.headers.get("x-request-id", ""))
+            except ValueError:
+                pass
         token = request_id.set(rid)
         started = time.perf_counter()
         response = None
@@ -79,6 +84,8 @@ def install(app):
                 response = await call_next(request)
             response.headers["X-Request-ID"] = str(rid)
             response.headers["Cache-Control"] = "no-store"
+            if response.status_code == 429:
+                response.headers["Retry-After"] = "60"
             return response
         finally:
             observe_http(request, response, time.perf_counter() - started)

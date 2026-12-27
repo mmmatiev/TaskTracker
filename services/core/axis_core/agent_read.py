@@ -171,8 +171,10 @@ def source_visible(conn, actor, source):
         return False
     kind = source.get("source_kind") or "external_link"
     source_id = source.get("source_id")
-    if kind == "external_link" or not source_id:
+    if kind == "external_link":
         return True
+    if not source_id:
+        return False
     if kind == "agent_result":
         return False
     try:
@@ -317,7 +319,7 @@ def pick_attempt(conn, actor, task, attempt_id, card):
     return mine[0] if mine else None
 
 
-def page_attempts(conn, actor, task, limit, cursor, secret, mine_only=False):
+def page_attempts(conn, actor, task, limit, cursor, secret, mine_only=False, as_of=None):
     page_limit(limit)
     wid = actor["workspace_id"]
     snapshot = conn.execute(
@@ -336,7 +338,7 @@ def page_attempts(conn, actor, task, limit, cursor, secret, mine_only=False):
             fail(422, "INVALID_CURSOR")
         as_of, after, after_id = payload["as_of"], payload["after"], payload["after_id"]
     else:
-        as_of, after, after_id = snapshot["now"].isoformat(), None, None
+        as_of, after, after_id = as_of or snapshot["now"].isoformat(), None, None
     sql = """SELECT * FROM attempt WHERE workspace_id=%s AND task_id=%s AND assigned_at<=%s"""
     args = [wid, task["id"], as_of]
     if mine_only:
@@ -371,11 +373,11 @@ def page_attempts(conn, actor, task, limit, cursor, secret, mine_only=False):
     }
 
 
-def page_section(conn, actor, task, name, limit, cursor, secret):
+def page_section(conn, actor, task, name, limit, cursor, secret, as_of):
     if name == "attempts":
-        return page_attempts(conn, actor, task, limit, cursor, secret)
+        return page_attempts(conn, actor, task, limit, cursor, secret, as_of=as_of)
     kind = "comments" if name == "comments" else name
-    page = page_children(conn, actor, task["id"], kind, limit, cursor, secret)
+    page = page_children(conn, actor, task["id"], kind, limit, cursor, secret, as_of=as_of)
     if name == "comments":
         page["items"] = [
             dict(item, links=filter_sources(conn, actor, item.get("links")))
@@ -498,8 +500,12 @@ def get_task(conn, actor, args, secret):
         data["assignment"] = show_assignment(conn, actor, row, assignment)
     if wanted:
         limit, cursor = page_args(args)
+        # Signed content cursors replay all nested pages at the same instant.
+        data["as_of"] = args.get("as_of") or datetime.now(timezone.utc).isoformat()
         data["sections"] = {
-            name: page_section(conn, actor, row, name, limit, cursor if section else None, secret)
+            name: page_section(
+                conn, actor, row, name, limit, cursor if section else None, secret, data["as_of"]
+            )
             for name in wanted
         }
     return data
@@ -561,14 +567,23 @@ def get_task_context(conn, actor, args, secret):
         if block is not None:
             data["project_context"] = block
     limit, cursor = page_args(args)
+    if section or set(parts) & {"previous_attempts", "materials", "eligible_agents"}:
+        data["as_of"] = args.get("as_of") or datetime.now(timezone.utc).isoformat()
     if section == "previous_attempts" or (section is None and "previous_attempts" in parts):
         if card:
             data["previous_attempts"] = page_attempts(
-                conn, actor, row, limit, cursor if section else None, secret
+                conn, actor, row, limit, cursor if section else None, secret, as_of=data["as_of"]
             )
         elif assigned:
             data["previous_attempts"] = page_attempts(
-                conn, actor, row, limit, cursor if section else None, secret, mine_only=True
+                conn,
+                actor,
+                row,
+                limit,
+                cursor if section else None,
+                secret,
+                mine_only=True,
+                as_of=data["as_of"],
             )
     for name in ("materials", "eligible_agents"):
         if section != name and (section or name not in parts):
@@ -592,7 +607,7 @@ def get_task_context(conn, actor, args, secret):
             cursor,
             secret,
             data["attempt_id"],
-            args.get("as_of") or datetime.now(timezone.utc).isoformat(),
+            data["as_of"],
         )
     return data
 

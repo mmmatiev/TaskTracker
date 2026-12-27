@@ -136,7 +136,9 @@ def auth_failure(status: int, rid: str, body: dict[str, Any] | None = None) -> J
     if status == 403:
         return rest_error(403, error_code(body) or "FORBIDDEN", rid, "Access denied.")
     if status == 429:
-        return rest_error(429, error_code(body) or "RATE_LIMITED", rid, "Rate limited.")
+        response = rest_error(429, error_code(body) or "RATE_LIMITED", rid, "Rate limited.")
+        response.headers["Retry-After"] = "60"
+        return response
     return rest_error(503, "TEMPORARILY_UNAVAILABLE", rid, "Authorization unavailable.")
 
 

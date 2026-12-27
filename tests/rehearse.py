@@ -65,8 +65,11 @@ def exercise():
         os.environ["AXIS_PROFILE"] = profile
         compose("up", "-d", "--no-deps", "--wait", "--wait-timeout", "60", "core")
         routes(profile)
+        if profile == "daily":
+            agent_flow.daily_limits(send)
         print("Profile OK", profile)
 
+    agent_flow.reset_history(send, cookie)
     for name in ("postgres", "redis", "rabbitmq"):
         print("Stop / restore", name)
         try:

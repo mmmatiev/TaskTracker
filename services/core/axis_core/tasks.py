@@ -962,7 +962,7 @@ def list_tasks(
     }
 
 
-def page_children(conn, actor, task_id, kind, limit, cursor, secret, extra=None):
+def page_children(conn, actor, task_id, kind, limit, cursor, secret, extra=None, *, as_of=None):
     page_limit(limit)
     row = load_task(conn, actor, task_id)
     wid = actor["workspace_id"]
@@ -985,7 +985,7 @@ def page_children(conn, actor, task_id, kind, limit, cursor, secret, extra=None)
             fail(422, "INVALID_CURSOR")
         as_of, after, after_id = payload["as_of"], payload["after"], payload["after_id"]
     else:
-        as_of, after, after_id = snapshot["now"].isoformat(), None, None
+        as_of, after, after_id = as_of or snapshot["now"].isoformat(), None, None
     if kind == "checklist":
         sql = """SELECT * FROM checklist_item WHERE workspace_id=%s AND task_id=%s AND created_at<=%s"""
         args = [wid, row["id"], as_of]

@@ -37,6 +37,8 @@ def rpc(token, method, params=None, expected=200):
             response.status == expected, f"MCP {method}: {response.status}, expected {expected}"
         )
         require(len(data) <= 262144, "MCP response too large")
+        if expected == 429:
+            require(response.getheader("Retry-After") == "60", "missing Retry-After")
         if expected != 200:
             return
         payload = json.loads(data)
@@ -212,6 +214,26 @@ def reads(send):
     long_text = '"' * 64000 + "ёж"
     send(
         "PUT", "/projects/" + project + "/context", {"expected_version": 1, "content_md": long_text}
+    )
+    large = send(
+        "POST", "/tasks", {"title": "big", "project_id": project, "description_md": long_text}, 201
+    )
+    card_args = {
+        "task_id": large["id"],
+        "include": ["history", "comments", "attempts", "checklist"],
+    }
+    chunk = tool(token, "get_task", card_args)
+    pieces = [chunk["fragment"]]
+    while chunk["next_content_cursor"]:
+        chunk = tool(
+            token, "get_task", dict(card_args, content_cursor=chunk["next_content_cursor"])
+        )
+        pieces.append(chunk["fragment"])
+        require(len(pieces) < 8, "unbounded nested fragments")
+    complete = json.loads("".join(pieces))
+    require(
+        complete["description_md"] == long_text and complete["sections"]["history"]["items"],
+        "nested fragments",
     )
     first_part = tool(token, "get_project_context", {"project_id": project})
     require(first_part.get("truncated"), "expected content cursor")
@@ -707,3 +729,77 @@ def delegation(send):
     tool(one, "create_task", create, "NOT_FOUND")
     tool(one, "get_task", {"task_id": "invalid"}, "VALIDATION_ERROR")
     print("MCP candidate pages, selection, snapshot at acceptance and safe command replay OK")
+
+
+def daily_limits(send):
+    """Run only on synthetic data after Core has been switched to Daily."""
+    require(os.environ.get("AXIS_PROFILE") == "daily", "expected Daily")
+    _, reader = agent(send, "viewer")
+    _, other = agent(send, "viewer")
+    for _ in range(60):
+        rpc(reader, "ping")
+    rpc(reader, "ping", expected=429)
+    rpc(other, "ping")
+    project = send("POST", "/projects", {"name": "Quota " + str(uuid.uuid4())[:8]}, 201)["id"]
+    _, writer = agent(
+        send,
+        "executor",
+        [grant(p, "project", project) for p in ("create_task", "read_task", "change_due")],
+    )
+    for i in range(5):
+        task = tool(
+            writer,
+            "create_task",
+            {"title": f"Quota {i}", "project_id": project, "idempotency_key": str(uuid.uuid4())},
+        )["data"]
+    rpc(
+        writer,
+        "tools/call",
+        {
+            "name": "create_task",
+            "arguments": {
+                "title": "sixth",
+                "project_id": project,
+                "idempotency_key": str(uuid.uuid4()),
+            },
+        },
+        429,
+    )
+    for _ in range(5):
+        args = {
+            "action": "patch",
+            "task_id": task["id"],
+            "expected_version": task["version"],
+            "idempotency_key": str(uuid.uuid4()),
+            "patch": {"due": None},
+        }
+        task = tool(writer, "update_task", args)["data"]
+    rpc(writer, "tools/call", {"name": "update_task", "arguments": args}, 429)
+    rpc(writer, "ping")
+    require(send("GET", "/tasks/" + task["id"])["version"] == task["version"], "owner blocked")
+    print("Daily per-agent limits 60 total, 5 creates, 10 writes and shared-IP isolation OK")
+
+
+def reset_history(send, cookie):
+    import secrets
+
+    require(os.environ.get("COMPOSE_PROJECT_NAME", "").startswith("axis-test-"), "rehearsal only")
+    task = send("POST", "/tasks", {"title": "History marker"}, 201)
+    path = "/tasks/" + task["id"] + "/history"
+    items = send("GET", path)["items"]
+    password = secrets.token_urlsafe(24)
+    compose(
+        "exec",
+        "-T",
+        "core",
+        "python",
+        "-m",
+        "axis_core.owner",
+        "reset",
+        stdin=(password + "\n") * 2,
+    )
+    call("GET", "/session", 401, cookie=cookie)
+    session, headers = call("POST", "/session", body={"login": "owner", "password": password})
+    current = owner(headers["set-cookie"].split(";", 1)[0], session["csrf_token"])
+    require(items and current("GET", path)["items"] == items, "history lost after reset")
+    print("Owner reset revoked old session and preserved task history OK")

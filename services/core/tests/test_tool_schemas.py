@@ -52,7 +52,9 @@ class ToolSchemaTests(unittest.TestCase):
         self.assertEqual(tuple(TOOLS), M4)
         for name in M4:
             tool = TOOLS[name]
-            self.assertEqual(set(tool), {"name", "description", "inputSchema", "annotations"})
+            self.assertEqual(
+                set(tool), {"name", "description", "inputSchema", "annotations", "outputSchema"}
+            )
             self.assertEqual(tool["name"], name)
             self.assertTrue(tool["description"])
             schema = tool["inputSchema"]

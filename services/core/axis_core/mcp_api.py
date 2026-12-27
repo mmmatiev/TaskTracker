@@ -4,12 +4,13 @@ import os
 
 from fastapi import APIRouter, HTTPException, Request
 
-from axis_core import agent_auth, db, projects, tool_schemas
+from fastapi.encoders import jsonable_encoder
+from axis_core import agent_content, agent_read, agent_feed, agent_auth, db, projects, tool_schemas
 
 router = APIRouter()
 HANDSHAKE = {"initialize", "notifications/initialized", "ping", "list_tools"}
 WRITES = {"create_task", "update_task", "accept_task", "report_progress"}
-ENABLED = frozenset()
+ENABLED = {"get_my_tasks", "get_task", "get_task_context", "get_project_context", "search"}
 
 
 def credential(request, scheme):
@@ -111,4 +112,11 @@ def command(operation: str, request: Request, body: dict):
 
 
 def dispatch(conn, actor, request, operation, args, secret):
-    raise HTTPException(404, "NOT_FOUND")
+    def fetch(page):
+        if operation == "get_my_tasks":
+            data = agent_feed.my_tasks(conn, actor, page, secret)
+        else:
+            data = agent_read.read(conn, actor, operation, page, secret)
+        return jsonable_encoder(data)
+
+    return agent_content.read(operation, args, secret, fetch)

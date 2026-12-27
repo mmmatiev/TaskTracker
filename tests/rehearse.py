@@ -45,14 +45,16 @@ def exercise():
     migrate("downgrade", "base")
     require(db("SELECT to_regclass('public.workspace') IS NULL") == "t", "Downgrade failed")
     migrate("upgrade", "head")
-    print("Alembic 007 → base → 007 OK")
+    print("Alembic 008 → base → 008 OK")
     compose("up", "-d", "--wait", "--no-deps", "core")
     readiness()
     cookie, csrf, session = access.exercise(db)
     projects.exercise(db, cookie, csrf, session)
     planning.exercise(cookie, csrf, session)
     tasks.exercise(db, cookie, csrf, session)
-    agent_flow.handshake(agent_flow.owner(cookie, csrf))
+    send = agent_flow.owner(cookie, csrf)
+    agent_flow.handshake(send)
+    agent_flow.client(agent_flow.reads(send))
 
     for profile in ("daily", "defense", "local"):
         os.environ["AXIS_PROFILE"] = profile

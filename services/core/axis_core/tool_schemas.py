@@ -401,6 +401,11 @@ def _tool(name, description, adapter, annotations):
         "description": description,
         "inputSchema": _schema(adapter),
         "annotations": annotations,
+        "outputSchema": {
+            "type": "object",
+            "description": "Данные инструмента, часть ответа или объект ошибки",
+            "additionalProperties": True,
+        },
     }
 
 

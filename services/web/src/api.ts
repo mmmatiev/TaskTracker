@@ -199,3 +199,19 @@ export function query(
   const text = search.toString();
   return text ? path + "?" + text : path;
 }
+
+export function assignmentPath(taskId: string) {
+  return "/tasks/" + taskId + "/assignment";
+}
+
+export function attemptsPath(taskId: string) {
+  return query("/tasks/" + taskId + "/attempts", { limit: "100" });
+}
+
+export function assignPath(taskId: string) {
+  return "/tasks/" + taskId + "/assign";
+}
+
+export function cancelAttemptPath(taskId: string, attemptId: string) {
+  return "/tasks/" + taskId + "/attempts/" + attemptId + "/cancel";
+}

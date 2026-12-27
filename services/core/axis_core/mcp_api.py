@@ -5,12 +5,22 @@ import os
 from fastapi import APIRouter, HTTPException, Request
 
 from fastapi.encoders import jsonable_encoder
-from axis_core import agent_content, agent_read, agent_feed, agent_auth, db, projects, tool_schemas
+from axis_core import (
+    assignments,
+    agent_write,
+    agent_content,
+    agent_read,
+    agent_feed,
+    agent_auth,
+    db,
+    projects,
+    tool_schemas,
+)
 
 router = APIRouter()
 HANDSHAKE = {"initialize", "notifications/initialized", "ping", "list_tools"}
 WRITES = {"create_task", "update_task", "accept_task", "report_progress"}
-ENABLED = {"get_my_tasks", "get_task", "get_task_context", "get_project_context", "search"}
+ENABLED = WRITES | {"get_my_tasks", "get_task", "get_task_context", "get_project_context", "search"}
 
 
 def credential(request, scheme):
@@ -112,6 +122,40 @@ def command(operation: str, request: Request, body: dict):
 
 
 def dispatch(conn, actor, request, operation, args, secret):
+    if operation in WRITES:
+        if actor["role"] != "executor":
+            raise HTTPException(403, "FORBIDDEN")
+        if operation in {"create_task", "update_task"}:
+            agent_write.authorize(conn, actor, operation, args)
+
+            def execute():
+                return agent_write.execute(conn, actor, operation, args)
+        else:
+            task = assignments.load_visible_task(conn, actor, args["task_id"])
+            attempt = assignments.load_attempt(conn, actor["workspace_id"], args["attempt_id"])
+            if (
+                not attempt
+                or attempt["agent_id"] != actor["id"]
+                or attempt["task_id"] != task["id"]
+                or not assignments.can_read_terms(conn, actor, task)
+            ):
+                raise HTTPException(404, "NOT_FOUND")
+
+            def execute():
+                body = {k: v for k, v in args.items() if k != "idempotency_key"}
+                return assignments.transition(conn, actor, operation, body)
+
+        result = db.command(
+            conn,
+            actor["id"],
+            request,
+            args,
+            execute,
+            key=args["idempotency_key"],
+            access_revision=actor["access_revision"],
+        )
+        return agent_content.compact(result, args)
+
     def fetch(page):
         if operation == "get_my_tasks":
             data = agent_feed.my_tasks(conn, actor, page, secret)

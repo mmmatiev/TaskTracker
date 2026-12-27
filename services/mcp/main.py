@@ -272,7 +272,7 @@ async def handle(request: Request, rid: str):
         if status == 429:
             failure.headers["Retry-After"] = response.headers.get("retry-after", "60")
         return failure
-    text = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+    text = json.dumps(data, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
     result = rpc_result(
         rid,
         mid,

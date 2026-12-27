@@ -44,7 +44,8 @@ LIFECYCLES = ("active", "archived", "trash")
 MOVE_TTL = 900
 TASK_META = """id, workspace_id, title, status, priority, project_id, section_id, parent_id,
  assignee_id, plan_date, due_date, due_at, due_timezone, version, created_by, created_at,
- updated_at, archived_at, deleted_at"""
+ updated_at, archived_at, deleted_at,
+ (SELECT active_attempt_id FROM assignment WHERE task_id=task.id) AS active_attempt_id"""
 
 
 def parse_priority(value, default=None):
@@ -352,7 +353,9 @@ def summary_dto(row):
         "plan_date": row["plan_date"].isoformat() if row["plan_date"] else None,
         "due": due_json(row),
         "version": row["version"],
-        "active_attempt_id": None,
+        "active_attempt_id": str(row["active_attempt_id"])
+        if row.get("active_attempt_id")
+        else None,
         "updated_at": row["updated_at"].isoformat(),
     }
 
@@ -383,7 +386,11 @@ def task_fields(row, links):
 def task_dto(conn, row, include=None):
     from axis_core.calendar import attach_plan
 
+    from axis_core.assignments import active_attempt_id, load_assignment, assignment_dto
+
     data = task_fields(row, current_links(conn, row["id"]))
+    current = active_attempt_id(conn, row["id"])
+    data["active_attempt_id"] = str(current) if current else None
     attach_plan(conn, data, row["workspace_id"], row["id"])
     data["children_progress"] = children_progress(conn, row["id"])
     wanted = set()
@@ -398,7 +405,8 @@ def task_dto(conn, row, include=None):
         ).fetchall()
         data["checklist"] = [checklist_dto(item) for item in items]
     if "assignment" in wanted:
-        data["assignment"] = None
+        assignment = load_assignment(conn, row["workspace_id"], row["id"])
+        data["assignment"] = assignment_dto(assignment) if assignment else None
     return data
 
 
@@ -426,7 +434,10 @@ def cached_task(conn, actor, row, include=None):
     redact_parents(conn, actor, [data])
     if actor["role"] == "owner":
         from axis_core.calendar import attach_plan
+        from axis_core.assignments import active_attempt_id
 
+        current = active_attempt_id(conn, row["id"])
+        data["active_attempt_id"] = str(current) if current else None
         attach_plan(conn, data, row["workspace_id"], row["id"])
     if include:
         extra = task_dto(conn, row, include)
@@ -482,8 +493,8 @@ def history_dto(row):
 def write_history(conn, actor_id, task, action, data=None):
     conn.execute(
         """INSERT INTO history_event(workspace_id,entity_kind,entity_id,action,actor_type,actor_id,
-           task_id,task_version,operation_id,data)
-           VALUES(%s,'task',%s,%s,'user',%s,%s,%s,%s,%s)""",
+           task_id,task_version,operation_id,data,attempt_id)
+           VALUES(%s,'task',%s,%s,'user',%s,%s,%s,%s,%s,%s)""",
         (
             task["workspace_id"],
             task["id"],
@@ -493,6 +504,7 @@ def write_history(conn, actor_id, task, action, data=None):
             task["version"],
             db.operation_id.get(),
             Jsonb(data or {}),
+            (data or {}).get("attempt_id"),
         ),
     )
     record(conn, actor_id, action, task["id"], "task", task["version"])
@@ -1560,6 +1572,11 @@ def move_task(task_id: str, request: Request, body: dict):
                     fail(409, "VERSION_CONFLICT")
             versions = []
             new_project = project["id"] if project else None
+            if new_project != row["project_id"]:
+                conn.execute(
+                    "UPDATE workspace SET access_revision=access_revision+1 WHERE id=%s",
+                    (actor["workspace_id"],),
+                )
             new_section = parse_uuid(section_id, 422) if section_id else None
             for item in tree:
                 fields = {"project_id": new_project}
@@ -1657,6 +1674,25 @@ def lifecycle_task(task_id: str, request: Request, body: dict):
             row = load_task(conn, actor, task_id, True)
             check_version(row, body["expected_version"])
             action = body["action"]
+            if action != "restore":
+                from axis_core.assignments import active_attempt_id, cancel_attempt
+
+                live = active_attempt_id(conn, row["id"])
+                if live:
+                    if (
+                        action not in {"trash", "cancel"}
+                        or not body.get("cancel_attempt")
+                        or not body.get("reason")
+                    ):
+                        fail(409, "ACTIVE_ATTEMPT")
+                    cancel_attempt(
+                        conn,
+                        actor,
+                        row["id"],
+                        live,
+                        {"expected_version": row["version"], "reason": body["reason"]},
+                    )
+                    row = load_task(conn, actor, task_id, True)
             if action == "restore":
                 parent = (
                     load_task(conn, actor, row["parent_id"], True)
@@ -1683,6 +1719,11 @@ def lifecycle_task(task_id: str, request: Request, body: dict):
             if action == "archive":
                 require_live(row)
                 tree = subtree(conn, actor["workspace_id"], row["id"], True)
+                if conn.execute(
+                    "SELECT 1 FROM assignment WHERE task_id=ANY(%s) AND active_attempt_id IS NOT NULL LIMIT 1",
+                    ([item["id"] for item in tree],),
+                ).fetchone():
+                    fail(409, "ACTIVE_ATTEMPT")
                 stamp = datetime.now(timezone.utc)
                 versions = []
                 updated = None
@@ -1704,6 +1745,11 @@ def lifecycle_task(task_id: str, request: Request, body: dict):
                 if body.get("cancel_attempt") and not body.get("reason"):
                     fail(422, "VALIDATION_ERROR")
                 tree = subtree(conn, actor["workspace_id"], row["id"], True)
+                if conn.execute(
+                    "SELECT 1 FROM assignment WHERE task_id=ANY(%s) AND active_attempt_id IS NOT NULL LIMIT 1",
+                    ([item["id"] for item in tree],),
+                ).fetchone():
+                    fail(409, "ACTIVE_ATTEMPT")
                 stamp = datetime.now(timezone.utc)
                 versions = []
                 updated = None

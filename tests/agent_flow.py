@@ -212,3 +212,216 @@ def reads(send):
     )
     print("MCP filtered search, snapshot watermark, delta, access revocation and reset OK")
     return token
+
+
+def assignments(send):
+    from concurrent.futures import ThreadPoolExecutor
+
+    task = send("POST", "/tasks", {"title": "M4 hidden " + str(uuid.uuid4())}, 201)
+    tid = task["id"]
+    path = "/tasks/" + tid
+    grants = [grant("read_terms", "task", tid)]
+    uid, token = agent(send, "executor", grants)
+    uid2, second = agent(send, "executor", grants)
+    terms = {
+        "expected_result_md": "report",
+        "acceptance_criteria": ["complete"],
+        "restrictions_md": "local",
+        "materials": [],
+    }
+    receipt = send(
+        "POST", path + "/assign", {"agent_id": uid, "expected_version": 1, "terms": terms}, 201
+    )
+    attempt = receipt["attempt"]["id"]
+    require(receipt["attempt"]["state"] == "assigned", "missing assigned state")
+    args = {"task_id": tid, "attempt_id": attempt, "expected_version": receipt["task"]["version"]}
+    snapshot = tool(token, "get_my_tasks", {})
+    require(snapshot["items"][0]["task"]["active_attempt_id"] == attempt, "assigned task missing")
+    require("title" not in snapshot["items"][0]["task"], "leaked task")
+    detail = tool(token, "get_task_context", {"task_id": tid})
+    require(
+        detail["terms"]["expected_result_md"] == "report" and "title" not in detail["task"],
+        "wrong terms scope",
+    )
+    tool(token, "get_task", {"task_id": tid}, "NOT_FOUND")
+    require(
+        send("GET", path + "/assignment")["attempt"]["state"] == "assigned", "read accepted task"
+    )
+
+    def accept(key):
+        return rpc(
+            token,
+            "tools/call",
+            {"name": "accept_task", "arguments": dict(args, idempotency_key=key, action="accept")},
+        )
+
+    keys = [str(uuid.uuid4()) for _ in range(2)]
+    with ThreadPoolExecutor(2) as pool:
+        results = list(pool.map(accept, keys))
+    require(sum(r["isError"] for r in results) == 1, "concurrent accepts")
+    winner = next(i for i, r in enumerate(results) if not r["isError"])
+    require(
+        results[1 - winner]["structuredContent"]["error"]["code"] == "VERSION_CONFLICT",
+        "expected accept conflict",
+    )
+    require(accept(keys[winner]) == results[winner], "accept replay")
+    accepted = results[winner]["structuredContent"]["data"]
+    require(
+        accepted["attempt"]["state"] == "accepted" and not accepted["attempt"]["started_at"],
+        "accept started work",
+    )
+    version = accepted["task"]["version"]
+    for action, fields, expected in [
+        ("start", {}, "working"),
+        ("update", {"progress_percent": 35}, "working"),
+        ("pause", {"reason": "wait"}, "paused"),
+        ("resume", {}, "working"),
+    ]:
+        progress = dict(
+            args,
+            action=action,
+            expected_version=version,
+            idempotency_key=str(uuid.uuid4()),
+            **fields,
+        )
+        change = tool(token, "report_progress", progress)
+        require(tool(token, "report_progress", progress) == change, "progress replay")
+        data = change["data"]
+        require(
+            data["attempt"]["state"] == expected and "title" not in data["task"], "progress rights"
+        )
+        version = data["task"]["version"]
+    new = send(
+        "POST",
+        path + "/assign",
+        {
+            "expected_version": version,
+            "agent_id": uid2,
+            "previous_attempt_id": attempt,
+            "reason": "transfer",
+        },
+        201,
+    )
+    tool(
+        token,
+        "report_progress",
+        dict(progress, idempotency_key=str(uuid.uuid4())),
+        "ATTEMPT_CLOSED",
+    )
+    attempts = send("GET", path + "/attempts")["items"]
+    require(
+        len(attempts) == 2 and {a["state"] for a in attempts} == {"closed", "assigned"},
+        "attempt history",
+    )
+    require(send("GET", path)["version"] == new["task"]["version"], "late write succeeded")
+    require(
+        tool(second, "get_my_tasks", {})["items"][0]["attempt"]["id"] == new["attempt"]["id"],
+        "new attempt",
+    )
+    send(
+        "POST",
+        path + "/attempts/" + new["attempt"]["id"] + "/cancel",
+        {"expected_version": new["task"]["version"], "reason": "cancel"},
+    )
+    print("MCP terms, concurrent accept, progress, reassignment, late write and cancellation OK")
+
+
+def project_work(send):
+    project = send("POST", "/projects", {"name": "P2 " + str(uuid.uuid4())[:8]}, 201)["id"]
+    path = "/projects/" + project + "/context"
+    send("PUT", path, {"expected_version": 1, "content_md": "v2 initial"})
+    grants = [grant(p, "project", project) for p in ("read_task", "read_project")]
+    _, one = agent(send, "executor", grants + [grant("create_task", "project", project)])
+    uid, two = agent(send, "executor", grants)
+    aid = send("GET", "/agents?limit=100")["items"]
+    create = {"idempotency_key": str(uuid.uuid4()), "project_id": project, "title": "P2 exercise"}
+    created = tool(one, "create_task", create)
+    require(created == tool(one, "create_task", create), "create replay")
+    task = created["data"]
+    tid = task["id"]
+    first_user = task["assignee_id"]
+    require(any(a["id"] == first_user for a in aid), "creator missing")
+    taskpath = "/tasks/" + tid
+    terms = {"expected_result_md": "review", "acceptance_criteria": ["complete"], "materials": []}
+
+    def accept(user, token, version, **extra):
+        data = send(
+            "POST",
+            taskpath + "/assign",
+            dict(agent_id=user, expected_version=version, terms=terms, **extra),
+            201,
+        )
+        return tool(
+            token,
+            "accept_task",
+            {
+                "task_id": tid,
+                "expected_version": data["task"]["version"],
+                "attempt_id": data["attempt"]["id"],
+                "idempotency_key": str(uuid.uuid4()),
+                "action": "accept",
+            },
+        )["data"]
+
+    first = accept(first_user, one, task["version"])
+    comment = tool(
+        one,
+        "update_task",
+        {
+            "task_id": tid,
+            "expected_version": first["task"]["version"],
+            "attempt_id": first["attempt"]["id"],
+            "idempotency_key": str(uuid.uuid4()),
+            "action": "comment",
+            "body_md": "note A",
+        },
+    )
+    second = accept(
+        uid,
+        two,
+        comment["data"]["task_version"],
+        previous_attempt_id=first["attempt"]["id"],
+        reason="handoff",
+    )
+    send("PUT", path, {"expected_version": 2, "content_md": "v3 updated"})
+    context = tool(two, "get_task_context", {"task_id": tid})["project_context"]
+    require(
+        context["used_version"] == 2
+        and context["current_version"] == 3
+        and context["changed_since_accept"],
+        "lost instructions",
+    )
+    require(
+        tool(two, "get_project_context", {"project_id": project, "version": 2})["content_md"]
+        == "v2 initial",
+        "old instructions",
+    )
+    card = tool(two, "get_task", {"task_id": tid, "include": ["comments", "history"]})
+    require(card["sections"]["comments"]["items"][0]["author_id"] == first_user, "wrong author")
+    due = {
+        "task_id": tid,
+        "expected_version": second["task"]["version"],
+        "idempotency_key": str(uuid.uuid4()),
+        "action": "patch",
+        "patch": {"due": None},
+    }
+    tool(two, "update_task", due, "FORBIDDEN")
+    permissions(send, uid, [grants[0]])
+    for version in (2, 3):
+        tool(two, "get_project_context", {"project_id": project, "version": version}, "NOT_FOUND")
+    require(
+        "project_context" not in tool(two, "get_task_context", {"task_id": tid}),
+        "context after revoke",
+    )
+    history = tool(
+        two, "get_task", {"task_id": tid, "include": ["attempts", "history", "comments"]}
+    )
+    encoded = json.dumps(history)
+    require(
+        all(
+            marker not in encoded
+            for marker in ("v2 initial", "v3 updated", "project_context_version")
+        ),
+        "history leaked instructions",
+    )
+    print("MCP create, comment author, handoff, project revisions and revoked context OK")

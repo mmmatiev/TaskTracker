@@ -5,6 +5,12 @@ from datetime import datetime, timezone
 
 from fastapi import HTTPException
 
+from axis_core.assignments import (
+    assignment_dto,
+    attempt_dto,
+    load_assignment as fetch_assignment,
+    load_attempt as fetch_attempt,
+)
 from axis_core.policy import allowed
 from axis_core.projects import (
     CONTEXT_META,
@@ -81,10 +87,6 @@ def current_actor(conn, actor):
     return fresh
 
 
-def iso(value):
-    return value.isoformat() if value is not None else None
-
-
 def as_list(value):
     if value is None:
         return None
@@ -137,67 +139,11 @@ def load_task_row(conn, actor, task_id):
     return row
 
 
-def fetch_assignment(conn, workspace_id, task_id):
-    return conn.execute(
-        "SELECT * FROM assignment WHERE workspace_id=%s AND task_id=%s",
-        (workspace_id, task_id),
-    ).fetchone()
-
-
-def fetch_attempt(conn, workspace_id, attempt_id):
-    if not attempt_id:
-        return None
-    return conn.execute(
-        "SELECT * FROM attempt WHERE workspace_id=%s AND id=%s",
-        (workspace_id, parse_uuid(attempt_id)),
-    ).fetchone()
-
-
 def terms_of(row):
     if not row:
         return None
     terms = row["terms"] if isinstance(row.get("terms"), dict) else None
     return dict(terms) if terms else None
-
-
-def assignment_dto(row):
-    if not row:
-        return None
-    return {
-        "id": str(row["id"]),
-        "task_id": str(row["task_id"]),
-        "terms": terms_of(row),
-        "active_attempt_id": (
-            str(row["active_attempt_id"]) if row.get("active_attempt_id") else None
-        ),
-        "created_at": iso(row.get("created_at")),
-        "updated_at": iso(row.get("updated_at")),
-    }
-
-
-def attempt_dto(row):
-    return {
-        "id": str(row["id"]),
-        "assignment_id": str(row["assignment_id"]),
-        "task_id": str(row["task_id"]),
-        "agent_id": str(row["agent_id"]),
-        "state": row["state"],
-        "sequence_no": row["sequence_no"],
-        "terms": terms_of(row),
-        "used_project_id": str(row["used_project_id"]) if row.get("used_project_id") else None,
-        "project_context_version": row.get("project_context_version"),
-        "assigned_at": iso(row.get("assigned_at")),
-        "accepted_at": iso(row.get("accepted_at")),
-        "started_at": iso(row.get("started_at")),
-        "last_progress_at": iso(row.get("last_progress_at")),
-        "ended_at": iso(row.get("ended_at")),
-        "progress_percent": row.get("progress_percent"),
-        "progress_md": row.get("progress_md"),
-        "stop_reason": row.get("stop_reason"),
-        "current_result_version_id": (
-            str(row["current_result_version_id"]) if row.get("current_result_version_id") else None
-        ),
-    }
 
 
 def show_assignment(conn, actor, task, row):
@@ -356,7 +302,7 @@ def pick_attempt(conn, actor, task, attempt_id, card):
     assignment = fetch_assignment(conn, actor["workspace_id"], task["id"])
     active = (
         fetch_attempt(conn, actor["workspace_id"], assignment["active_attempt_id"])
-        if assignment
+        if assignment and assignment["active_attempt_id"]
         else None
     )
     if card:

@@ -104,9 +104,9 @@ def project_versions(operation, data):
     return [dict(resource_type="project", id=data["id"], version=data["version"])]
 
 
-def command(conn, actor_id, request, body, execute):
+def command(conn, actor_id, request, body, execute, *, key=None, access_revision=None):
     try:
-        key = UUID(request.headers.get("idempotency-key", ""))
+        key = UUID(key or request.headers.get("idempotency-key", ""))
     except ValueError:
         raise HTTPException(400, "IDEMPOTENCY_KEY_REQUIRED") from None
     path = request.url.path
@@ -134,7 +134,10 @@ def command(conn, actor_id, request, body, execute):
             raise HTTPException(409, "IDEMPOTENCY_EXPIRED")
         if not hmac.compare_digest(old["fingerprint"], fingerprint):
             raise HTTPException(409, "IDEMPOTENCY_MISMATCH")
-        return old["result"]
+        result = old["result"]
+        if access_revision is not None and result.pop("_access_revision", None) != access_revision:
+            raise HTTPException(403, "FORBIDDEN")
+        return result
     oid = uuid4()
     token = operation_id.set(oid)
     try:
@@ -156,6 +159,8 @@ def command(conn, actor_id, request, body, execute):
             versions.append(
                 dict(resource_type="section", id=swap["id"], version=swap["expected_version"] + 1)
             )
+    elif access_revision is not None:
+        versions = task_versions(operation, data)
     elif "/api/v1/tasks" in path:
         versions = task_versions(operation, data)
     elif "version" in data or "agent_version" in data:
@@ -172,7 +177,7 @@ def command(conn, actor_id, request, body, execute):
         data=data,
         versions=versions,
     )
-    saved = result
+    saved = result if access_revision is None else dict(result, _access_revision=access_revision)
     if "secret" in data:
         safe = data.copy()
         del safe["secret"]
@@ -192,6 +197,7 @@ def command(conn, actor_id, request, body, execute):
                 operation.endswith("/checklist")
                 or operation.endswith("/comments")
                 or operation.endswith("/series")
+                or operation.endswith("/assign")
             )
         )
     )

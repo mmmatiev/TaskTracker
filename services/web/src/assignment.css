@@ -1,0 +1,87 @@
+.as-panel {
+  margin-top: var(--s4);
+  border-top: 1px solid var(--line);
+  padding-top: var(--s3);
+}
+
+.as-panel h3 {
+  margin-top: 0;
+}
+
+.as-meta,
+.as-panel small {
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.as-attempt,
+.as-terms,
+.as-history {
+  display: grid;
+  gap: var(--s2);
+  margin: var(--s3) 0;
+}
+
+.as-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  align-items: baseline;
+}
+
+.as-tag {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--soft);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.as-progress {
+  margin: 0;
+}
+
+.as-criteria {
+  margin: 0;
+  padding-left: 1.2em;
+}
+
+.as-materials {
+  display: grid;
+  gap: var(--s1);
+}
+
+.as-grant {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--s2);
+  font-size: 13px;
+}
+
+.as-error {
+  color: var(--danger);
+  min-height: 1.2em;
+}
+
+.as-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  margin-top: var(--s3);
+}
+
+.as-panel button.as-secondary {
+  background: transparent;
+  color: var(--ink);
+  border: 1px solid var(--line);
+}
+
+@media (min-width: 720px) {
+  .as-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--s2) var(--s3);
+  }
+}

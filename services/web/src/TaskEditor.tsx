@@ -1,3 +1,4 @@
+import { AssignmentPanel } from "./AssignmentPanel";
 import { SeriesPanel } from "./SeriesPanel";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import {
@@ -1352,6 +1353,19 @@ export function TaskEditor({
                 </div>
               </div>
             )}
+            <AssignmentPanel
+              task={task}
+              agents={agents}
+              csrf={session.csrf_token}
+              busy={busy}
+              writable={Boolean(writable)}
+              locked={Boolean(conflict) || fieldsChanged() || locationChanged()}
+              onRetry={onRetry}
+              onChanged={async () => {
+                await loadCard(task.id, true);
+                await onChanged();
+              }}
+            />
             <div className="project-block">
               <h3>
                 Подзадачи · {task.children_progress?.done ?? 0} из{" "}

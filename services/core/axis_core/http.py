@@ -12,6 +12,11 @@ from axis_core.db import request_id
 from axis_core.metrics import note_acceptance_conflict, observe_http
 
 MESSAGES = {
+    "ATTEMPT_CLOSED": "Попытка уже закрыта. Обновите карточку.",
+    "MISSING_ACCESS": "Исполнителю не хватает доступа к условиям или материалам.",
+    "ACTIVE_ATTEMPT": "Сначала отмените действующее поручение.",
+    "TOKEN_REVOKED": "Токен отозван или недействителен.",
+    "ACCOUNT_SUSPENDED": "Доступ агента приостановлен.",
     "UNAUTHENTICATED": "Неверный логин или пароль.",
     "SESSION_EXPIRED": "Сессия истекла. Войдите снова.",
     "CSRF_FAILED": "Проверка сессии не пройдена. Обновите страницу.",

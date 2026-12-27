@@ -55,6 +55,8 @@ def exercise():
     send = agent_flow.owner(cookie, csrf)
     agent_flow.handshake(send)
     agent_flow.client(agent_flow.reads(send))
+    agent_flow.assignments(send)
+    agent_flow.project_work(send)
 
     for profile in ("daily", "defense", "local"):
         os.environ["AXIS_PROFILE"] = profile

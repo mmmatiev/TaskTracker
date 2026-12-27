@@ -26,7 +26,20 @@ export type Settings = {
   workspace_version: number;
   agents_suspended: boolean;
   timezone?: string;
+  week_start?: number;
   version?: number;
+};
+
+export type BusyRange = { start_at: string; end_at: string };
+
+export type BusySchedule = {
+  timezone: string;
+  from_at: string;
+  until_at: string;
+  busy: BusyRange[];
+  next_cursor: string | null;
+  truncated: boolean;
+  as_of: string;
 };
 
 export type Due =

@@ -2092,6 +2092,7 @@ export function App() {
             )}
             {panel === "today" && shownMode !== "list" && settings && (
               <CalendarView
+                agents={agents}
                 onToggleTask={(task) => void run(() => toggleCompletion(task))}
                 session={session}
                 settings={settings}

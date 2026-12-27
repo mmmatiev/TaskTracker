@@ -12,6 +12,7 @@ from axis_core import (
     agent_read,
     agent_feed,
     agent_auth,
+    calendar,
     db,
     projects,
     tool_schemas,
@@ -20,7 +21,7 @@ from axis_core import (
 router = APIRouter()
 HANDSHAKE = {"initialize", "notifications/initialized", "ping", "list_tools"}
 WRITES = {"create_task", "update_task", "accept_task", "report_progress"}
-ENABLED = WRITES | {"get_my_tasks", "get_task", "get_task_context", "get_project_context", "search"}
+ENABLED = frozenset(tool_schemas.TOOLS)
 
 
 def credential(request, scheme):
@@ -159,6 +160,8 @@ def dispatch(conn, actor, request, operation, args, secret):
     def fetch(page):
         if operation == "get_my_tasks":
             data = agent_feed.my_tasks(conn, actor, page, secret)
+        elif operation in ("get_schedule", "find_free_time"):
+            data = calendar.schedule(conn, actor, operation, page, secret)
         else:
             data = agent_read.read(conn, actor, operation, page, secret)
         return jsonable_encoder(data)

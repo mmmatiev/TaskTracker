@@ -190,8 +190,33 @@
   color: var(--cal-accent);
   background: var(--soft);
 }
-.cal-panel .cal-owner {
+.cal-panel .cal-owner,
+.cal-panel .cal-agent {
   cursor: pointer;
+}
+.cal-panel .cal-agent {
+  background-color: var(--fog);
+}
+.cal-panel .cal-people summary {
+  cursor: pointer;
+  padding: 8px;
+}
+.cal-panel .cal-lanes {
+  max-height: 160px;
+  overflow: auto;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.cal-panel .cal-lanes .cal-button[aria-pressed="true"] {
+  background: var(--soft);
+  color: var(--cal-accent);
+}
+.cal-panel .cal-lane-week {
+  border-top: 1px solid var(--cal-line);
+}
+.cal-panel .cal-lane-week .cal-caption {
+  padding: 8px 16px 0;
 }
 .cal-panel .cal-ghost,
 .cal-panel .cal-now {
@@ -225,6 +250,9 @@
 }
 .cal-kind-review {
   --stripe: var(--warning);
+}
+.cal-kind-agent {
+  --stripe: var(--muted);
 }
 .cal-panel .cal-conflict {
   --stripe: var(--danger);

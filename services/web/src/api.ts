@@ -215,3 +215,20 @@ export function assignPath(taskId: string) {
 export function cancelAttemptPath(taskId: string, attemptId: string) {
   return "/tasks/" + taskId + "/attempts/" + attemptId + "/cancel";
 }
+
+export function calendarQuery(
+  participantId: string,
+  fromAt: string,
+  untilAt: string,
+  timezone: string,
+  cursor?: string | null,
+) {
+  return query("/calendar", {
+    participant_id: participantId,
+    from_at: fromAt,
+    until_at: untilAt,
+    timezone,
+    limit: "100",
+    cursor: cursor || undefined,
+  });
+}

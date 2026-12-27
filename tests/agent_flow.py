@@ -425,3 +425,101 @@ def project_work(send):
         "history leaked instructions",
     )
     print("MCP create, comment author, handoff, project revisions and revoked context OK")
+
+
+def lanes(send, owner_id):
+    from datetime import date, timedelta
+    from urllib.parse import urlencode
+
+    settings = send("GET", "/settings")
+    hours = [{"weekday": n, "start_local": "09:00", "end_local": "18:00"} for n in range(1, 8)]
+    send(
+        "PATCH",
+        "/settings",
+        {
+            "expected_version": settings["version"],
+            "patch": {"timezone": "UTC", "work_hours": hours},
+        },
+    )
+    day = (date.today() + timedelta(days=50 + uuid.uuid4().int % 260)).isoformat()
+    title = "hidden " + str(uuid.uuid4())
+    tid = send("POST", "/tasks", {"title": title}, 201)["id"]
+    busy = grant("read_busy", "participant", owner_id)
+    uid, token = agent(send, "executor", [grant("read_terms", "task", tid), busy])
+    receipt = send(
+        "POST",
+        "/tasks/" + tid + "/assign",
+        {
+            "agent_id": uid,
+            "expected_version": 1,
+            "terms": {
+                "expected_result_md": "report",
+                "acceptance_criteria": ["complete"],
+                "materials": [],
+            },
+        },
+        201,
+    )
+    send(
+        "POST",
+        "/calendar/intervals",
+        {
+            "kind": "block",
+            "participant_id": owner_id,
+            "title": title,
+            "timezone": "UTC",
+            "start_at": day + "T14:00:00Z",
+            "end_at": day + "T15:00:00Z",
+        },
+        201,
+    )
+    params = {
+        "participant_id": owner_id,
+        "from_at": day + "T09:00:00Z",
+        "until_at": day + "T18:00:00Z",
+        "timezone": "UTC",
+    }
+    public = tool(token, "get_schedule", params)
+    require(
+        len(public["busy"]) == 1
+        and set(public["busy"][0]) == {"start_at", "end_at"}
+        and title not in str(public)
+        and "intervals" not in public,
+        "busy disclosure",
+    )
+
+    def windows():
+        return tool(token, "find_free_time", dict(params, duration_minutes=30))["slots"]
+
+    before = windows()
+    require(
+        [(r["start_at"][11:16], r["end_at"][11:16]) for r in before]
+        == [("09:00", "14:00"), ("15:00", "18:00")],
+        "work windows",
+    )
+    send(
+        "POST",
+        "/calendar/intervals",
+        {
+            "participant_id": uid,
+            "kind": "task_plan",
+            "task_id": tid,
+            "expected_version": receipt["task"]["version"],
+            "start_at": day + "T10:00:00Z",
+            "end_at": day + "T11:00:00Z",
+            "timezone": "UTC",
+        },
+        201,
+    )
+    require(windows() == before, "agent consumed owner time")
+    own = dict(params, participant_id=uid)
+    require(
+        send("GET", "/calendar?" + urlencode(own))["intervals"][0]["title"] == title,
+        "owner cannot see lane",
+    )
+    schedule = tool(token, "get_schedule", own)
+    require(len(schedule["intervals"]) == 1 and title not in str(schedule), "terms-only lane")
+    permissions(send, uid, [])
+    tool(token, "get_schedule", params, "NOT_FOUND")
+    require(not tool(token, "get_schedule", own)["intervals"], "terms revoked")
+    print("Agent lanes, busy redaction, free windows and revocation OK", flush=True)

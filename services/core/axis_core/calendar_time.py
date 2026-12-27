@@ -418,13 +418,24 @@ def page_whole(items, limit, budget, size_of):
     return chosen, False
 
 
+def calendar_day_key(task):
+    """Stable day key: plan date, otherwise the due date. Due-only tasks still page."""
+    if task.get("plan_date"):
+        return task["plan_date"]
+    due = task.get("due") or {}
+    if due.get("kind") == "date" and due.get("date"):
+        return due["date"]
+    at = due.get("at") or ""
+    return at[:10] if len(at) >= 10 else ""
+
+
 def apply_calendar_cursor(intervals, tasks, cursor):
     """Intervals stay ahead of day tasks. A day-task cursor has already passed the intervals."""
     if not cursor:
         return list(intervals), list(tasks)
     if cursor["kind"] == "day_task":
         key = (cursor["last_start"], cursor["last_id"])
-        return [], [row for row in tasks if (row["plan_date"], row["id"]) > key]
+        return [], [row for row in tasks if (calendar_day_key(row), row["id"]) > key]
     if cursor["kind"] == "interval":
         key = (cursor["last_start"], cursor["last_id"])
         return [row for row in intervals if (row["start_at"], row["id"]) > key], list(tasks)
@@ -443,7 +454,7 @@ def paginate_calendar(intervals, tasks, limit, budget=PAGE_BYTES):
             "kind": kind,
             "last_end": "",
             "last_id": last["id"],
-            "last_start": last["start_at"] if kind == "interval" else last["plan_date"],
+            "last_start": last["start_at"] if kind == "interval" else calendar_day_key(last),
         }
     return page_intervals, page_tasks, truncated, position
 
@@ -666,3 +677,106 @@ def require_duration(value):
     if not int_ok(value, 1, 1440):
         fail(422, "VALIDATION_ERROR")
     return value
+
+
+SCHEDULE_ARGS = {
+    "get_schedule": {
+        "participant_id",
+        "from_at",
+        "until_at",
+        "timezone",
+        "limit",
+        "cursor",
+        "content_cursor",
+    },
+    "find_free_time": {
+        "participant_id",
+        "from_at",
+        "until_at",
+        "duration_minutes",
+        "timezone",
+        "limit",
+        "cursor",
+    },
+}
+
+
+def busy_bounds(ranges):
+    """Busy projection: merged bounds only, never titles or object ids."""
+    return [{"start_at": item["start_at"], "end_at": item["end_at"]} for item in ranges]
+
+
+def terms_summary(task):
+    """Reduced TaskSummary when the caller may read terms but not the card."""
+    return {
+        "id": task["id"],
+        "version": task["version"],
+        "status": task["status"],
+        "due": task.get("due"),
+        "active_attempt_id": task.get("active_attempt_id"),
+    }
+
+
+def hide_interval_text(interval):
+    hidden = dict(interval)
+    hidden["title"] = None
+    hidden["description_md"] = None
+    return hidden
+
+
+def _day_stamp(value):
+    if value is None:
+        return None
+    return value.isoformat() if hasattr(value, "isoformat") else str(value)
+
+
+def dated_in_range(task, dates, start, end):
+    """True when plan_date or due falls in the covered local dates or instant range."""
+    wanted = {_day_stamp(day) for day in dates}
+    plan = _day_stamp(task.get("plan_date"))
+    if plan in wanted:
+        return True
+    due = task.get("due")
+    if not due:
+        due_date = _day_stamp(task.get("due_date"))
+        if due_date in wanted:
+            return True
+        due_at = task.get("due_at")
+        return bool(due_at is not None and start <= due_at < end)
+    if due.get("kind") == "date":
+        return due.get("date") in wanted
+    at = due.get("at")
+    if not at:
+        return False
+    moment = parse_instant(at) if isinstance(at, str) else at
+    return start <= moment < end
+
+
+def validate_schedule_args(operation, args):
+    allowed = SCHEDULE_ARGS.get(operation)
+    if allowed is None or not isinstance(args, dict) or set(args) - allowed:
+        fail(422, "VALIDATION_ERROR")
+    if "participant_id" not in args or "from_at" not in args or "until_at" not in args:
+        fail(422, "VALIDATION_ERROR")
+    limit = 20 if "limit" not in args or args.get("limit") is None else args.get("limit")
+    if not int_ok(limit, 1, 100):
+        fail(422, "VALIDATION_ERROR")
+    cursor = args.get("cursor")
+    if cursor is not None and (not isinstance(cursor, str) or "\x00" in cursor):
+        fail(422, "VALIDATION_ERROR")
+    timezone_name = args.get("timezone")
+    if timezone_name is not None:
+        zone_or_fail(timezone_name)
+    duration = 0
+    if operation == "find_free_time":
+        duration = require_duration(args.get("duration_minutes"))
+    start, end = parse_range(args.get("from_at"), args.get("until_at"))
+    return {
+        "cursor": cursor,
+        "duration": duration,
+        "end": end,
+        "limit": limit,
+        "participant_id": parse_uuid(args.get("participant_id"), 422),
+        "start": start,
+        "timezone": timezone_name,
+    }

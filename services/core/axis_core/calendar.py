@@ -11,11 +11,14 @@ from axis_core.agents import work_hours
 from axis_core.calendar_time import (
     apply_calendar_cursor,
     apply_range_cursor,
+    busy_bounds,
+    calendar_day_key,
     clip_ranges,
     covered_dates,
     decode_cursor,
     encode_cursor,
     fresh_conflict_token,
+    hide_interval_text,
     hours_fingerprint,
     http_error,
     instant_iso,
@@ -30,17 +33,22 @@ from axis_core.calendar_time import (
     range_dicts,
     require_duration,
     resolved_span,
+    terms_summary,
     validate_create_body,
     validate_patch_body,
     validate_release_body,
+    validate_schedule_args,
     work_windows,
     zone_or_fail,
 )
-from axis_core.projects import fail, owner, page_limit as limit_ok, record, version_ok
+from axis_core.policy import allowed
+from axis_core.projects import fail, grants_for, owner, page_limit as limit_ok, record, version_ok
 from axis_core.tasks import (
     bump_task,
+    can_read_task,
     load_task,
     prepare_actor,
+    redact_parents,
     require_live,
     summary_dto,
     write_history,
@@ -473,6 +481,297 @@ def perform_release(conn, actor_id, workspace_id, interval_id, spec):
     return with_versions(data, released, updated)
 
 
+def can_read_terms(conn, actor, row):
+    if actor["role"] == "owner" and actor["state"] == "active":
+        return True
+    if (
+        actor["role"] not in ("viewer", "executor")
+        or actor["state"] != "active"
+        or actor["agents_suspended"]
+    ):
+        return False
+    grants = grants_for(conn, actor["id"])
+    personal = row["project_id"] is None and row["created_by"] == actor["owner_id"]
+    return allowed(
+        grants,
+        "read_terms",
+        workspace_id=str(actor["workspace_id"]),
+        project_id=str(row["project_id"]) if row["project_id"] else None,
+        task_id=str(row["id"]),
+        personal=personal,
+        role=actor["role"],
+    )
+
+
+def can_read_busy(conn, actor, participant_id):
+    if actor["role"] == "owner" and actor["state"] == "active":
+        return True
+    grants = grants_for(conn, actor["id"])
+    return allowed(
+        grants,
+        "read_busy",
+        workspace_id=str(actor["workspace_id"]),
+        participant_id=str(participant_id),
+        role=actor["role"],
+    )
+
+
+def load_day_tasks(conn, workspace_id, participant_id, dates, start, end, include_due):
+    return conn.execute(
+        """SELECT t.*, a.active_attempt_id FROM task t
+           LEFT JOIN assignment a ON a.workspace_id=t.workspace_id AND a.task_id=t.id
+           WHERE t.workspace_id=%s AND t.assignee_id=%s
+             AND t.deleted_at IS NULL AND t.archived_at IS NULL
+             AND NOT EXISTS (
+               SELECT 1 FROM calendar_interval i
+               WHERE i.workspace_id=t.workspace_id AND i.task_id=t.id
+                 AND i.kind='task_plan' AND i.state='active')
+             AND (
+               t.plan_date = ANY(%s)
+               OR (%s AND (t.due_date = ANY(%s) OR (t.due_at >= %s AND t.due_at < %s)))
+             )""",
+        (workspace_id, participant_id, dates, include_due, dates, start, end),
+    ).fetchall()
+
+
+def actor_ready(actor):
+    if actor["role"] == "owner":
+        if actor["state"] != "active":
+            fail(403, "FORBIDDEN")
+        return
+    if actor["state"] != "active" or actor["agents_suspended"]:
+        fail(403, "ACCOUNT_SUSPENDED")
+
+
+def schedule_mode(conn, actor, participant_id):
+    own = str(participant_id) == str(actor["id"])
+    if actor["role"] == "owner" and actor["state"] == "active":
+        return "details"
+    if own:
+        return "details"
+    if can_read_busy(conn, actor, participant_id):
+        return "busy"
+    fail(404, "NOT_FOUND")
+
+
+def own_assignment(conn, actor, task_id):
+    return bool(
+        conn.execute(
+            """SELECT 1 FROM attempt
+               WHERE workspace_id=%s AND task_id=%s AND agent_id=%s AND ended_at IS NULL
+               LIMIT 1""",
+            (actor["workspace_id"], task_id, actor["id"]),
+        ).fetchone()
+    )
+
+
+def permitted_task(conn, actor, row):
+    if can_read_task(conn, actor, row):
+        return "task"
+    if (
+        actor["role"] == "executor"
+        and can_read_terms(conn, actor, row)
+        and own_assignment(conn, actor, row["id"])
+    ):
+        return "terms"
+    return None
+
+
+def present_lane_interval(conn, actor, row):
+    item = interval_dto(row, row["task_title"] if "task_title" in row else None)
+    if row["task_version"] is not None:
+        item.update(task_status=row["task_status"], task_version=row["task_version"])
+    if actor["role"] == "owner":
+        return item
+    if not row["task_id"]:
+        return item
+    task = conn.execute(
+        "SELECT * FROM task WHERE workspace_id=%s AND id=%s",
+        (row["workspace_id"], row["task_id"]),
+    ).fetchone()
+    if not task:
+        return None
+    access = permitted_task(conn, actor, task)
+    if access is None:
+        return None
+    if access == "terms":
+        item = hide_interval_text(item)
+        item.pop("task_status", None)
+        item.pop("task_version", None)
+    return item
+
+
+def present_lane_task(conn, actor, row):
+    data = summary_dto(row)
+    if actor["role"] == "owner":
+        return data
+    access = permitted_task(conn, actor, row)
+    if access is None:
+        return None
+    if access == "terms":
+        return terms_summary(data)
+    return redact_parents(conn, actor, [data])[0]
+
+
+def schedule_context(conn, actor, spec, secret, view):
+    participant = load_participant(conn, actor["workspace_id"], spec["participant_id"])
+    display = spec["timezone"] or participant["timezone"]
+    zone_or_fail(participant["timezone"])
+    hours = work_hours(conn, participant["id"])
+    fingerprint = hours_fingerprint(participant["timezone"], hours)
+    if view == "calendar" and not spec["cursor"] and actor["role"] == "owner":
+        from axis_core.series_apply import materialize_visible
+
+        days = covered_dates(spec["start"], spec["end"], ZoneInfo(display))
+        if days:
+            materialize_visible(conn, actor["workspace_id"], days[0], days[-1] + timedelta(days=1))
+    snap = snapshot(conn, actor["workspace_id"])
+    filters = cursor_filters(
+        actor["id"],
+        actor["workspace_id"],
+        participant["id"],
+        spec["start"],
+        spec["end"],
+        display,
+        view,
+        spec["duration"],
+        snap["access_revision"],
+        fingerprint,
+    )
+    position = None
+    as_of = instant_iso(snap["now"])
+    if spec["cursor"]:
+        payload = decode_cursor(spec["cursor"], secret)
+        for key, want in filters.items():
+            if payload.get(key) != want:
+                raise_reset()
+        try:
+            moment = parse_instant(payload["as_of"])
+        except Exception as exc:
+            from fastapi import HTTPException
+
+            if isinstance(exc, HTTPException) and exc.status_code == 422:
+                raise_reset()
+            raise
+        assert_current(conn, actor["workspace_id"], participant["id"], moment, view)
+        as_of = payload["as_of"]
+        position = payload
+    return {
+        "as_of": as_of,
+        "display": display,
+        "end": spec["end"],
+        "filters": filters,
+        "hours": hours,
+        "limit": spec["limit"],
+        "participant": participant,
+        "position": position,
+        "secret": secret,
+        "start": spec["start"],
+    }
+
+
+def schedule(conn, actor, operation, args, secret):
+    """MCP get_schedule / find_free_time. Returns a plain JSONable DTO."""
+    actor_ready(actor)
+    args = dict(args)
+    as_of = args.pop("as_of", None)
+    spec = validate_schedule_args(operation, args)
+    mode = schedule_mode(conn, actor, spec["participant_id"])
+    if operation == "find_free_time":
+        view = "free"
+    elif mode == "busy":
+        view = "busy"
+    else:
+        view = "calendar"
+    ctx = schedule_context(conn, actor, spec, secret or "", view)
+    if as_of:
+        assert_current(
+            conn, actor["workspace_id"], ctx["participant"]["id"], parse_instant(as_of), view
+        )
+        ctx["as_of"] = as_of
+    return schedule_page(conn, actor, ctx, view, spec["duration"])
+
+
+def schedule_page(conn, actor, ctx, view, duration):
+    if view in ("busy", "free"):
+        raw = conn.execute(
+            """SELECT starts_at, ends_at FROM calendar_interval
+               WHERE workspace_id=%s AND participant_id=%s AND state='active'
+                 AND starts_at < %s AND ends_at > %s
+               ORDER BY starts_at, ends_at""",
+            (actor["workspace_id"], ctx["participant"]["id"], ctx["end"], ctx["start"]),
+        ).fetchall()
+        busy = merge_ranges((row["starts_at"], row["ends_at"]) for row in raw)
+        if view == "busy":
+            ranges = range_dicts(clip_ranges(busy, ctx["start"], ctx["end"]))
+        else:
+            zone = ZoneInfo(ctx["participant"]["timezone"])
+            days = covered_dates(ctx["start"], ctx["end"], zone)
+            windows = clip_ranges(work_windows(days, ctx["hours"], zone), ctx["start"], ctx["end"])
+            ranges = range_dicts(free_slots(windows, busy, duration))
+        ranges = apply_range_cursor(ranges, ctx["position"])
+        page, truncated, position = paginate_ranges(ranges, ctx["limit"])
+        body = {
+            "timezone": ctx["display"],
+            "next_cursor": finish_cursor(ctx["secret"], ctx["filters"], ctx["as_of"], position),
+            "truncated": truncated,
+            "as_of": ctx["as_of"],
+        }
+        if view == "busy":
+            body["from_at"] = instant_iso(ctx["start"])
+            body["until_at"] = instant_iso(ctx["end"])
+            body["busy"] = busy_bounds(page)
+        else:
+            body["slots"] = page
+        return body
+
+    rows = conn.execute(
+        """SELECT i.*, t.title AS task_title, t.status AS task_status, t.version AS task_version
+           FROM calendar_interval i
+           LEFT JOIN task t ON i.kind='task_plan' AND t.workspace_id=i.workspace_id
+                             AND t.id=i.task_id
+           WHERE i.workspace_id=%s AND i.participant_id=%s
+             AND i.starts_at < %s AND i.ends_at > %s
+           ORDER BY i.starts_at, i.id""",
+        (actor["workspace_id"], ctx["participant"]["id"], ctx["end"], ctx["start"]),
+    ).fetchall()
+    dates = covered_dates(ctx["start"], ctx["end"], ZoneInfo(ctx["display"]))
+    include_due = str(ctx["participant"]["id"]) != str(actor["owner_id"])
+    tasks = load_day_tasks(
+        conn,
+        actor["workspace_id"],
+        ctx["participant"]["id"],
+        dates,
+        ctx["start"],
+        ctx["end"],
+        include_due,
+    )
+    intervals = []
+    for row in rows:
+        item = present_lane_interval(conn, actor, row)
+        if item is not None:
+            intervals.append(item)
+    day_tasks = []
+    for row in tasks:
+        item = present_lane_task(conn, actor, row)
+        if item is not None:
+            day_tasks.append(item)
+    day_tasks.sort(key=lambda item: (calendar_day_key(item), item["id"]))
+    intervals, day_tasks = apply_calendar_cursor(intervals, day_tasks, ctx["position"])
+    page_intervals, page_tasks, truncated, position = paginate_calendar(
+        intervals, day_tasks, ctx["limit"]
+    )
+    return {
+        "participant_id": str(ctx["participant"]["id"]),
+        "timezone": ctx["display"],
+        "intervals": page_intervals,
+        "day_tasks": page_tasks,
+        "next_cursor": finish_cursor(ctx["secret"], ctx["filters"], ctx["as_of"], position),
+        "truncated": truncated,
+        "as_of": ctx["as_of"],
+    }
+
+
 def cursor_filters(
     actor_id,
     workspace_id,
@@ -534,62 +833,24 @@ def prepare_read(
 ):
     limit_ok(limit)
     user = owner(conn, request)
-    participant = load_participant(conn, user["workspace_id"], participant_id)
     start, end = parse_range(from_at, until_at)
-    display = zone_or_fail(timezone_name) if timezone_name else participant["timezone"]
-    zone_or_fail(participant["timezone"])
-    hours = work_hours(conn, participant["id"])
-    fingerprint = hours_fingerprint(participant["timezone"], hours)
-    if view == "calendar" and not cursor and participant["id"] == user["user_id"]:
-        from axis_core.series_apply import materialize_visible
-
-        days = covered_dates(start, end, ZoneInfo(display))
-        if days:
-            materialize_visible(conn, user["workspace_id"], days[0], days[-1] + timedelta(days=1))
-    snap = snapshot(conn, user["workspace_id"])
-    filters = cursor_filters(
-        user["user_id"],
-        user["workspace_id"],
-        participant["id"],
-        start,
-        end,
-        display,
-        view,
-        duration,
-        snap["access_revision"],
-        fingerprint,
-    )
-    position = None
-    as_of = instant_iso(snap["now"])
-    if cursor:
-        payload = decode_cursor(cursor, session_secret(request))
-        for key, want in filters.items():
-            if payload.get(key) != want:
-                raise_reset()
-        try:
-            moment = parse_instant(payload["as_of"])
-        except Exception as exc:
-            from fastapi import HTTPException
-
-            if isinstance(exc, HTTPException) and exc.status_code == 422:
-                raise_reset()
-            raise
-        assert_current(conn, user["workspace_id"], participant["id"], moment, view)
-        as_of = payload["as_of"]
-        position = payload
-    return {
-        "as_of": as_of,
-        "display": display,
-        "end": end,
-        "filters": filters,
-        "hours": hours,
-        "limit": limit,
-        "participant": participant,
-        "position": position,
-        "secret": session_secret(request),
-        "start": start,
-        "user": user,
+    actor = {
+        "id": user["user_id"],
+        "workspace_id": user["workspace_id"],
+        "owner_id": user["user_id"],
+        "role": "owner",
     }
+    spec = {
+        "participant_id": participant_id,
+        "start": start,
+        "end": end,
+        "timezone": zone_or_fail(timezone_name) if timezone_name else None,
+        "limit": limit,
+        "cursor": cursor,
+        "duration": duration,
+    }
+    ctx = schedule_context(conn, actor, spec, session_secret(request), view)
+    return schedule_page(conn, actor, ctx, view, duration)
 
 
 @router.get("/calendar")
@@ -604,53 +865,9 @@ def get_calendar(
 ):
     participant_id = parse_participant(participant_id)
     with db.connection() as conn:
-        ctx = prepare_read(
+        return prepare_read(
             conn, request, participant_id, from_at, until_at, timezone, limit, cursor, "calendar", 0
         )
-        rows = conn.execute(
-            """SELECT i.*, t.title AS task_title, t.status AS task_status, t.version AS task_version
-               FROM calendar_interval i
-               LEFT JOIN task t ON i.kind='task_plan' AND t.workspace_id=i.workspace_id
-                                 AND t.id=i.task_id
-               WHERE i.workspace_id=%s AND i.participant_id=%s
-                 AND i.starts_at < %s AND i.ends_at > %s
-               ORDER BY i.starts_at, i.id""",
-            (ctx["user"]["workspace_id"], ctx["participant"]["id"], ctx["end"], ctx["start"]),
-        ).fetchall()
-        dates = covered_dates(ctx["start"], ctx["end"], ZoneInfo(ctx["display"]))
-        tasks = []
-        if dates:
-            tasks = conn.execute(
-                """SELECT * FROM task
-                   WHERE workspace_id=%s AND assignee_id=%s AND plan_date = ANY(%s)
-                     AND deleted_at IS NULL AND archived_at IS NULL
-                     AND NOT EXISTS (
-                       SELECT 1 FROM calendar_interval i
-                       WHERE i.workspace_id=task.workspace_id AND i.task_id=task.id
-                         AND i.kind='task_plan' AND i.state='active')
-                   ORDER BY plan_date, id""",
-                (ctx["user"]["workspace_id"], ctx["participant"]["id"], dates),
-            ).fetchall()
-        intervals = []
-        for row in rows:
-            item = interval_dto(row, row["task_title"])
-            if row["task_version"] is not None:
-                item.update(task_status=row["task_status"], task_version=row["task_version"])
-            intervals.append(item)
-        day_tasks = [summary_dto(row) for row in tasks]
-        intervals, day_tasks = apply_calendar_cursor(intervals, day_tasks, ctx["position"])
-        page_intervals, page_tasks, truncated, position = paginate_calendar(
-            intervals, day_tasks, ctx["limit"]
-        )
-        return {
-            "participant_id": str(ctx["participant"]["id"]),
-            "timezone": ctx["display"],
-            "intervals": page_intervals,
-            "day_tasks": page_tasks,
-            "next_cursor": finish_cursor(ctx["secret"], ctx["filters"], ctx["as_of"], position),
-            "truncated": truncated,
-            "as_of": ctx["as_of"],
-        }
 
 
 @router.get("/calendar/busy")
@@ -690,7 +907,7 @@ def read_ranges(
 ):
     participant_id = parse_participant(participant_id)
     with db.connection() as conn:
-        ctx = prepare_read(
+        return prepare_read(
             conn,
             request,
             participant_id,
@@ -702,36 +919,6 @@ def read_ranges(
             view,
             duration,
         )
-        raw = conn.execute(
-            """SELECT starts_at, ends_at FROM calendar_interval
-               WHERE workspace_id=%s AND participant_id=%s AND state='active'
-                 AND starts_at < %s AND ends_at > %s
-               ORDER BY starts_at, ends_at""",
-            (ctx["user"]["workspace_id"], ctx["participant"]["id"], ctx["end"], ctx["start"]),
-        ).fetchall()
-        busy = merge_ranges((row["starts_at"], row["ends_at"]) for row in raw)
-        if view == "busy":
-            ranges = range_dicts(clip_ranges(busy, ctx["start"], ctx["end"]))
-        else:
-            zone = ZoneInfo(ctx["participant"]["timezone"])
-            days = covered_dates(ctx["start"], ctx["end"], zone)
-            windows = clip_ranges(work_windows(days, ctx["hours"], zone), ctx["start"], ctx["end"])
-            ranges = range_dicts(free_slots(windows, busy, duration))
-        ranges = apply_range_cursor(ranges, ctx["position"])
-        page, truncated, position = paginate_ranges(ranges, ctx["limit"])
-        body = {
-            "timezone": ctx["display"],
-            "next_cursor": finish_cursor(ctx["secret"], ctx["filters"], ctx["as_of"], position),
-            "truncated": truncated,
-            "as_of": ctx["as_of"],
-        }
-        if view == "busy":
-            body["from_at"] = instant_iso(ctx["start"])
-            body["until_at"] = instant_iso(ctx["end"])
-            body["busy"] = page
-        else:
-            body["slots"] = page
-        return body
 
 
 def parse_participant(value):

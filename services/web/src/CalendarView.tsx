@@ -8,14 +8,13 @@ import {
   type MouseEvent,
   type PointerEvent,
 } from "react";
-import { api, command, query } from "./api";
+import { api, calendarQuery, command, query } from "./api";
 import "./calendar.css";
 import {
   HOUR,
   clock,
   elapsed,
   formatDay,
-  isOwnTask,
   kindLabel,
   minutesOnDay,
   placeDay,
@@ -38,12 +37,13 @@ import {
   rfc3339ToLocal,
   zonedLocalToRfc3339,
 } from "./time";
-import type { ApiError, Session, Settings, Task } from "./types";
+import type { Agent, ApiError, Session, Settings, Task } from "./types";
 
 export type CalendarViewProps = {
   onToggleTask: (
     task: Pick<Task, "id" | "version" | "status" | "title">,
   ) => void;
+  agents: Agent[];
   session: Session;
   settings: Settings;
   day: string;
@@ -71,7 +71,18 @@ type EditorState = {
   released: boolean;
 };
 
-type MenuState = { day: string; minutes: number; duration: number };
+type DayTask = CalendarPage["day_tasks"][number] & { due?: Task["due"] };
+type LanePage = {
+  intervals: Interval[];
+  dayTasks: DayTask[];
+  cursor: string | null;
+};
+type MenuState = {
+  day: string;
+  minutes: number;
+  duration: number;
+  participantId: string;
+};
 type ConfirmState = {
   token: string;
   conflicts: Interval[];
@@ -139,6 +150,7 @@ function endFrom(day: string, minutes: number, duration: number) {
 }
 
 export function CalendarView({
+  agents: allAgents,
   session,
   settings,
   day,
@@ -154,7 +166,7 @@ export function CalendarView({
   const weekStart = weekStartOf(settings);
   const [week, setWeek] = useState(false);
   const [intervals, setIntervals] = useState<Interval[]>([]);
-  const [dayTasks, setDayTasks] = useState<CalendarPage["day_tasks"]>([]);
+  const [dayTasks, setDayTasks] = useState<DayTask[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
   const [slots, setSlots] = useState<TimeRange[]>([]);
   const [freeLabel, setFreeLabel] = useState("Свободно");
@@ -174,6 +186,12 @@ export function CalendarView({
   const sheet = useRef<HTMLDivElement>(null);
   const editorOpen = Boolean(editor);
   const confirmOpen = Boolean(confirm);
+  const agents = useMemo(
+    () => allAgents.filter((item) => item.state === "active"),
+    [allAgents],
+  );
+  const [lanes, setLanes] = useState<string[]>([]);
+  const [laneData, setLaneData] = useState<Record<string, LanePage>>({});
 
   const days = useMemo(() => {
     const start = week ? weekStartDay(day, weekStart) : day;
@@ -182,11 +200,16 @@ export function CalendarView({
     );
   }, [day, week, weekStart]);
   const today = todayIso(zone);
-  const selectedTasks = dayTasks.filter((task) => task.plan_date === day);
+  const selectedTasks = dayTasks.filter((task) => taskOnDay(task, day, zone));
+  const visibleAgents = useMemo(
+    () => agents.filter((agent) => lanes.includes(agent.id)).slice(0, 10),
+    [agents, lanes],
+  );
+  const laneCount = week ? days.length : 1 + visibleAgents.length;
 
   useEffect(() => {
     let cancel = false;
-    async function load(pageCursor: string | null, append: boolean) {
+    async function load() {
       setLoading(true);
       setError("");
       const from = zonedLocalToRfc3339(`${days[0]}T00:00`, zone);
@@ -195,23 +218,25 @@ export function CalendarView({
         zone,
       );
       const page = await api<CalendarPage>(
-        query("/calendar", {
-          participant_id: session.user_id,
-          from_at: from,
-          until_at: until,
-          timezone: zone,
-          limit: "100",
-          cursor: pageCursor || undefined,
-        }),
+        calendarQuery(session.user_id, from, until, zone),
       );
       if (cancel) return page;
-      setIntervals((current) =>
-        append ? mergeById(current, page.intervals) : page.intervals,
-      );
-      setDayTasks((current) =>
-        append ? mergeById(current, page.day_tasks) : page.day_tasks,
-      );
+      setIntervals(page.intervals);
+      setDayTasks(page.day_tasks);
       setCursor(page.next_cursor);
+      const nextLanes: Record<string, LanePage> = {};
+      for (const agent of visibleAgents) {
+        const lane = await api<CalendarPage>(
+          calendarQuery(agent.id, from, until, zone),
+        );
+        if (cancel) return page;
+        nextLanes[agent.id] = {
+          intervals: lane.intervals,
+          dayTasks: lane.day_tasks,
+          cursor: lane.next_cursor,
+        };
+      }
+      setLaneData(nextLanes);
       const dayStart = zonedLocalToRfc3339(`${day}T00:00`, zone);
       const dayEnd = zonedLocalToRfc3339(`${shiftDay(day, 1)}T00:00`, zone);
       const free = await api<SlotPage>(
@@ -231,7 +256,7 @@ export function CalendarView({
       setFreeLabel(total ? `Свободно ${elapsed(total)}` : "Свободно 0 мин");
       return page;
     }
-    load(null, false)
+    load()
       .catch((reason) => {
         if (!cancel) setError(message(reason));
       })
@@ -241,15 +266,17 @@ export function CalendarView({
     return () => {
       cancel = true;
     };
-  }, [day, days, revision, session.user_id, tick, zone]);
+  }, [day, days, revision, session.user_id, tick, zone, visibleAgents]);
 
   async function refresh() {
     setTick((value) => value + 1);
     await onChanged();
   }
 
-  async function more() {
-    if (!cursor) return;
+  async function more(agentId?: string) {
+    const lane = agentId ? laneData[agentId] : undefined;
+    const next = agentId ? lane?.cursor : cursor;
+    if (!next) return;
     setLoading(true);
     try {
       const from = zonedLocalToRfc3339(`${days[0]}T00:00`, zone);
@@ -260,15 +287,23 @@ export function CalendarView({
       let page: CalendarPage;
       try {
         page = await api<CalendarPage>(
-          query("/calendar", {
-            participant_id: session.user_id,
-            from_at: from,
-            until_at: until,
-            timezone: zone,
-            limit: "100",
-            cursor,
-          }),
+          calendarQuery(agentId ?? session.user_id, from, until, zone, next),
         );
+        if (agentId && lane) {
+          setLaneData((old) =>
+            old[agentId] === lane
+              ? {
+                  ...old,
+                  [agentId]: {
+                    intervals: mergeById(lane.intervals, page.intervals),
+                    dayTasks: mergeById(lane.dayTasks, page.day_tasks),
+                    cursor: page.next_cursor,
+                  },
+                }
+              : old,
+          );
+          return;
+        }
       } catch (reason) {
         const apiError = reason as ApiError;
         if (apiError.status !== 410) throw reason;
@@ -321,12 +356,6 @@ export function CalendarView({
     minutes: number,
     duration: number,
   ) {
-    if (!isOwnTask(task, session.user_id)) {
-      setError(
-        "Эта задача назначена другому участнику. Личный календарь планирует только ваши дела.",
-      );
-      return;
-    }
     setMenu(null);
     setError("");
     try {
@@ -339,6 +368,7 @@ export function CalendarView({
         zone,
       );
       const fresh = await api<Task>(`/tasks/${task.id}`);
+      const participant = planParticipant(fresh, session.user_id);
       const existing = readPlan(fresh.plan_interval);
       const finish = async () => {
         if (planningTask?.id === task.id) onPlanned();
@@ -362,7 +392,7 @@ export function CalendarView({
           "/calendar/intervals",
           "POST",
           {
-            participant_id: session.user_id,
+            participant_id: participant,
             kind: "task_plan",
             task_id: fresh.id,
             expected_version: fresh.version,
@@ -559,33 +589,46 @@ export function CalendarView({
     });
   }
 
-  function openSlot(targetDay: string, minutes: number) {
+  function openSlot(
+    targetDay: string,
+    minutes: number,
+    participantId = session.user_id,
+  ) {
     if (planningTask) {
+      if (planParticipant(planningTask, session.user_id) !== participantId) {
+        setError("Эта задача назначена другому участнику.");
+        return;
+      }
       void placeTask(planningTask, targetDay, minutes, 30);
       return;
     }
     setFreeOpen(false);
-    setMenu({ day: targetDay, minutes, duration: 30 });
+    setMenu({ day: targetDay, minutes, duration: 30, participantId });
   }
 
-  function onColumnClick(targetDay: string, event: MouseEvent<HTMLDivElement>) {
+  function onColumnClick(
+    targetDay: string,
+    event: MouseEvent<HTMLDivElement>,
+    participantId = session.user_id,
+  ) {
     if ((event.target as HTMLElement).closest(".cal-event")) return;
     const rect = event.currentTarget.getBoundingClientRect();
     const minutes = Math.max(
       0,
       Math.min(1410, Math.floor(((event.clientY - rect.top) / HOUR) * 2) * 30),
     );
-    openSlot(targetDay, minutes);
+    openSlot(targetDay, minutes, participantId);
   }
 
   function onColumnKey(
     targetDay: string,
     event: KeyboardEvent<HTMLDivElement>,
+    participantId = session.user_id,
   ) {
     if (event.target !== event.currentTarget) return;
     if (event.key !== "Enter" && event.key !== " ") return;
     event.preventDefault();
-    openSlot(targetDay, 9 * 60);
+    openSlot(targetDay, 9 * 60, participantId);
   }
 
   function beginResize(
@@ -696,10 +739,14 @@ export function CalendarView({
 
   const nowLocal = rfc3339ToLocal(new Date().toISOString(), zone);
   const nowMin = toMinutes(nowLocal.time);
-  const menuTasks = [...dayTasks].sort(
+  const menuSource =
+    menu && menu.participantId !== session.user_id
+      ? (laneData[menu.participantId]?.dayTasks ?? [])
+      : dayTasks;
+  const menuTasks = [...menuSource].sort(
     (left, right) =>
-      Number(right.plan_date === menu?.day) -
-      Number(left.plan_date === menu?.day),
+      Number(taskOnDay(right, menu?.day ?? day, zone)) -
+      Number(taskOnDay(left, menu?.day ?? day, zone)),
   );
 
   return (
@@ -708,7 +755,7 @@ export function CalendarView({
       aria-label="Расписание"
       style={{
         ["--cal-hour" as string]: `${HOUR}px`,
-        ["--cal-count" as string]: String(days.length),
+        ["--cal-count" as string]: String(week ? days.length : laneCount),
       }}
     >
       <div className="cal-bar">
@@ -836,6 +883,40 @@ export function CalendarView({
         >
           Блок
         </button>
+        {agents.length ? (
+          <details className="cal-people">
+            <summary>Дорожки · {visibleAgents.length}</summary>
+            <div
+              className="cal-lanes"
+              role="group"
+              aria-label="Дорожки агентов"
+            >
+              {agents.map((agent) => {
+                const on = lanes.includes(agent.id);
+                return (
+                  <button
+                    type="button"
+                    key={agent.id}
+                    className="cal-button"
+                    aria-pressed={on}
+                    disabled={!on && visibleAgents.length >= 10}
+                    onClick={() =>
+                      setLanes((current) =>
+                        on
+                          ? current.filter((id) => id !== agent.id)
+                          : visibleAgents
+                              .map((item) => item.id)
+                              .concat(agent.id),
+                      )
+                    }
+                  >
+                    {agent.name}
+                  </button>
+                );
+              })}
+            </div>
+          </details>
+        ) : null}
         <button
           type="button"
           className="cal-button cal-push"
@@ -876,6 +957,7 @@ export function CalendarView({
                     day: local.date || day,
                     minutes,
                     duration: Math.min(30, duration),
+                    participantId: session.user_id,
                   });
                 }}
               >
@@ -892,12 +974,18 @@ export function CalendarView({
             {formatDay(menu.day)} ·{" "}
             {rangeLabel(menu.minutes, menu.minutes + menu.duration)}
           </div>
-          <button type="button" onClick={() => openCreate("event", menu)}>
-            Новое событие
-          </button>
-          <button type="button" onClick={() => openCreate("block", menu)}>
-            Новый блок
-          </button>
+          {menu.participantId === session.user_id ? (
+            <>
+              <button type="button" onClick={() => openCreate("event", menu)}>
+                Новое событие
+              </button>
+              <button type="button" onClick={() => openCreate("block", menu)}>
+                Новый блок
+              </button>
+            </>
+          ) : (
+            <div className="cal-caption">Дорожка исполнителя</div>
+          )}
           {menuTasks.length ? (
             <div className="cal-caption">Запланировать задачу</div>
           ) : null}
@@ -916,65 +1004,130 @@ export function CalendarView({
       ) : null}
       <div className="cal-scroll">
         {week ? (
-          <div className="cal-agenda">
-            {days.map((item) => (
-              <div className="cal-agenda-day" key={item}>
-                <button
-                  type="button"
-                  className={"cal-head" + (item === day ? " cal-selected" : "")}
-                  aria-pressed={item === day}
-                  onClick={() => {
-                    onDay(item);
-                    setWeek(false);
-                  }}
-                >
-                  {weekdayShort(item)} {formatDay(item, "short")}
-                </button>
-                {placeDay(intervals, item, zone).map((placed) => (
-                  <div className="cal-row" key={placed.interval.id}>
-                    <button
-                      type="button"
-                      onClick={() => openEditor(placed.interval)}
-                    >
-                      <strong>{placed.interval.title || "Без названия"}</strong>
-                      <span className="cal-meta">
-                        <small>
-                          {rangeLabel(placed.startMin, placed.endMin)}
-                        </small>
-                        <span>{kindLabel(placed.interval.kind)}</span>
-                      </span>
-                    </button>
+          <>
+            <div className="cal-agenda">
+              {days.map((item) => (
+                <div className="cal-agenda-day" key={item}>
+                  <button
+                    type="button"
+                    className={
+                      "cal-head" + (item === day ? " cal-selected" : "")
+                    }
+                    aria-pressed={item === day}
+                    onClick={() => {
+                      onDay(item);
+                      setWeek(false);
+                    }}
+                  >
+                    {weekdayShort(item)} {formatDay(item, "short")}
+                  </button>
+                  {placeDay(intervals, item, zone).map((placed) => (
+                    <div className="cal-row" key={placed.interval.id}>
+                      <button
+                        type="button"
+                        onClick={() => openEditor(placed.interval)}
+                      >
+                        <strong>
+                          {placed.interval.title || "Без названия"}
+                        </strong>
+                        <span className="cal-meta">
+                          <small>
+                            {rangeLabel(placed.startMin, placed.endMin)}
+                          </small>
+                          <span>{kindLabel(placed.interval.kind)}</span>
+                        </span>
+                      </button>
+                    </div>
+                  ))}
+                  <button
+                    type="button"
+                    className="cal-button"
+                    onClick={() => {
+                      onDay(item);
+                      setWeek(false);
+                    }}
+                  >
+                    Открыть день
+                  </button>
+                </div>
+              ))}
+            </div>
+            {visibleAgents.map((agent) => (
+              <div className="cal-agenda" key={"agenda-" + agent.id}>
+                {days.map((item) => (
+                  <div className="cal-agenda-day" key={agent.id + item}>
+                    <div className="cal-head">
+                      {agent.name} · {weekdayShort(item)}{" "}
+                      {formatDay(item, "short")}
+                    </div>
+                    {placeDay(
+                      laneData[agent.id]?.intervals ?? [],
+                      item,
+                      zone,
+                    ).map((placed) => (
+                      <div className="cal-row" key={placed.interval.id}>
+                        <button
+                          type="button"
+                          onClick={() => openEditor(placed.interval)}
+                        >
+                          <strong>
+                            {placed.interval.title || "Без названия"}
+                          </strong>
+                          <span className="cal-meta">
+                            <small>
+                              {rangeLabel(placed.startMin, placed.endMin)}
+                            </small>
+                            <span>{kindLabel(placed.interval.kind)}</span>
+                          </span>
+                        </button>
+                      </div>
+                    ))}
+                    {(laneData[agent.id]?.dayTasks ?? [])
+                      .filter((task) => taskOnDay(task, item, zone))
+                      .map((task) => (
+                        <div className="cal-row" key={task.id}>
+                          <button type="button" onClick={() => onOpen(task.id)}>
+                            <strong>{task.title}</strong>
+                            <span className="cal-meta">
+                              <span>Без точного времени</span>
+                            </span>
+                          </button>
+                        </div>
+                      ))}
                   </div>
                 ))}
-                <button
-                  type="button"
-                  className="cal-button"
-                  onClick={() => {
-                    onDay(item);
-                    setWeek(false);
-                  }}
-                >
-                  Открыть день
-                </button>
               </div>
             ))}
-          </div>
+          </>
         ) : null}
         <div className="cal-grid">
-          {week ? (
+          {week || visibleAgents.length ? (
             <>
               <div className="cal-head" />
-              {days.map((item) => (
-                <button
-                  type="button"
-                  key={item}
-                  className={"cal-head" + (item === day ? " cal-selected" : "")}
-                  aria-pressed={item === day}
-                  onClick={() => onDay(item)}
-                >
-                  {weekdayShort(item)} {Number(item.slice(8))}
-                </button>
-              ))}
+              {week
+                ? days.map((item) => (
+                    <button
+                      type="button"
+                      key={item}
+                      className={
+                        "cal-head" + (item === day ? " cal-selected" : "")
+                      }
+                      aria-pressed={item === day}
+                      onClick={() => onDay(item)}
+                    >
+                      {weekdayShort(item)} {Number(item.slice(8))}
+                    </button>
+                  ))
+                : [
+                    <div className="cal-head" key="owner-head">
+                      Я
+                    </div>,
+                    ...visibleAgents.map((agent) => (
+                      <div className="cal-head" key={agent.id}>
+                        {agent.name}
+                      </div>
+                    )),
+                  ]}
             </>
           ) : null}
           <div className="cal-hours">
@@ -1126,7 +1279,144 @@ export function CalendarView({
               })}
             </div>
           ))}
+          {!week
+            ? visibleAgents.map((agent) => (
+                <div
+                  key={agent.id}
+                  className="cal-col cal-agent"
+                  tabIndex={0}
+                  role="group"
+                  aria-label={agent.name + " · " + day}
+                  onKeyDown={(event) => onColumnKey(day, event, agent.id)}
+                  onClick={(event) => onColumnClick(day, event, agent.id)}
+                >
+                  {day === today ? (
+                    <div
+                      className="cal-now"
+                      style={{ top: (nowMin * HOUR) / 60 }}
+                      title={clock(nowMin)}
+                    />
+                  ) : null}
+                  {placeDay(laneData[agent.id]?.intervals ?? [], day, zone).map(
+                    (placed) => {
+                      const duration = placed.endMin - placed.startMin;
+                      const height = Math.max(22, (duration * HOUR) / 60 - 3);
+                      return (
+                        <div
+                          key={placed.interval.id}
+                          className={
+                            "cal-event cal-kind-agent" +
+                            (placed.conflict ? " cal-conflict" : "") +
+                            (duration < 45 ? " cal-short" : "") +
+                            (duration < 30 ? " cal-mini" : "") +
+                            (placed.interval.state === "released"
+                              ? " cal-released"
+                              : "")
+                          }
+                          style={{
+                            top: placed.top,
+                            height,
+                            left: placed.left,
+                            width: placed.width,
+                          }}
+                        >
+                          <button
+                            type="button"
+                            className="cal-open"
+                            aria-label={`${placed.interval.title || "Без названия"} · ${rangeLabel(placed.startMin, placed.startMin + duration)} · ${agent.name}`}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              openEditor(placed.interval);
+                            }}
+                          >
+                            <strong>
+                              {placed.interval.title || "Без названия"}
+                            </strong>
+                            <span className="cal-meta">
+                              <small>
+                                {rangeLabel(
+                                  placed.startMin,
+                                  placed.startMin + duration,
+                                )}
+                              </small>
+                              <span>{kindLabel(placed.interval.kind)}</span>
+                            </span>
+                          </button>
+                        </div>
+                      );
+                    },
+                  )}
+                </div>
+              ))
+            : null}
         </div>
+        {week
+          ? visibleAgents.map((agent) => (
+              <div className="cal-lane-week" key={"week-" + agent.id}>
+                <div className="cal-caption">{agent.name}</div>
+                <div className="cal-grid">
+                  <div className="cal-head" />
+                  {days.map((item) => (
+                    <div className="cal-head" key={agent.id + item}>
+                      {weekdayShort(item)} {Number(item.slice(8))}
+                    </div>
+                  ))}
+                  <div className="cal-hours">
+                    {Array.from({ length: 23 }, (_, hour) => (
+                      <span key={hour} style={{ top: (hour + 1) * HOUR }}>
+                        {clock((hour + 1) * 60)}
+                      </span>
+                    ))}
+                  </div>
+                  {days.map((item) => (
+                    <div
+                      key={agent.id + item}
+                      className="cal-col cal-agent"
+                      tabIndex={0}
+                      role="group"
+                      aria-label={agent.name + " · " + item}
+                      onKeyDown={(event) => onColumnKey(item, event, agent.id)}
+                      onClick={(event) => onColumnClick(item, event, agent.id)}
+                    >
+                      {placeDay(
+                        laneData[agent.id]?.intervals ?? [],
+                        item,
+                        zone,
+                      ).map((placed) => {
+                        const duration = placed.endMin - placed.startMin;
+                        const height = Math.max(22, (duration * HOUR) / 60 - 3);
+                        return (
+                          <div
+                            key={placed.interval.id}
+                            className="cal-event cal-kind-agent"
+                            style={{
+                              top: placed.top,
+                              height,
+                              left: placed.left,
+                              width: placed.width,
+                            }}
+                          >
+                            <button
+                              type="button"
+                              className="cal-open"
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                openEditor(placed.interval);
+                              }}
+                            >
+                              <strong>
+                                {placed.interval.title || "Без названия"}
+                              </strong>
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ))
+          : null}
       </div>
       <div className="cal-day-tasks">
         <h3>Без точного времени · {selectedTasks.length}</h3>
@@ -1156,6 +1446,53 @@ export function CalendarView({
             Показать ещё
           </button>
         ) : null}
+        {visibleAgents.map((agent) => {
+          const tasks = (laneData[agent.id]?.dayTasks ?? []).filter((task) =>
+            taskOnDay(task, day, zone),
+          );
+          return (
+            <div key={"tasks-" + agent.id}>
+              <h3>
+                {agent.name} · без точного времени · {tasks.length}
+              </h3>
+              {tasks.length === 0 ? (
+                <p className="cal-caption">На этот день таких дел нет.</p>
+              ) : null}
+              {tasks.map((task) => (
+                <div className="cal-day-row" key={task.id}>
+                  <button type="button" onClick={() => onOpen(task.id)}>
+                    <strong>{task.title}</strong>
+                    {task.due ? (
+                      <span className="cal-meta">
+                        <span>
+                          {task.due.kind === "date"
+                            ? `срок ${task.due.date}`
+                            : "срок"}
+                        </span>
+                      </span>
+                    ) : null}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void placeTask(task, day, 9 * 60, 60)}
+                  >
+                    На время
+                  </button>
+                </div>
+              ))}
+              {laneData[agent.id]?.cursor ? (
+                <button
+                  type="button"
+                  className="cal-button"
+                  disabled={loading}
+                  onClick={() => void more(agent.id)}
+                >
+                  Показать ещё · {agent.name}
+                </button>
+              ) : null}
+            </div>
+          );
+        })}
       </div>
       {editor ? (
         <div
@@ -1335,4 +1672,18 @@ export function CalendarView({
 function mergeById<T extends { id: string }>(current: T[], incoming: T[]) {
   const seen = new Set(current.map((item) => item.id));
   return current.concat(incoming.filter((item) => !seen.has(item.id)));
+}
+
+function planParticipant(task: { assignee_id: string | null }, userId: string) {
+  return task.assignee_id && task.assignee_id !== userId
+    ? task.assignee_id
+    : userId;
+}
+
+function taskOnDay(task: DayTask, day: string, zone: string) {
+  if (task.plan_date === day) return true;
+  const due = task.due;
+  if (!due) return false;
+  if (due.kind === "date") return due.date === day;
+  return rfc3339ToLocal(due.at, zone).date === day;
 }

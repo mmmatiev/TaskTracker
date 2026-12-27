@@ -12,7 +12,7 @@ sh deploy/defense/run.sh up
 
 `run.sh up` вызывает `deploy/defense/prepare.sh`. Проект `axis-defense`. Файлы: `compose.yaml`, `defense/base/compose.yaml`, `defense/edge/compose.yaml`, последним `defense/wire.yaml`. `wire.yaml` подменяет тома Daily `./.local` на `./defense/.local`. Вход — `https://localhost:19464`. CA клиента — `deploy/defense/.local/ca.crt`. Core — `--scale core=2`. Сначала здоровые postgres, redis и rabbitmq, затем `alembic upgrade head`.
 
-Имена сервисов Daily сохранены. Новые сервисы: `haproxy`, `waf`, `edge-dns`. Клиенты по-прежнему ходят в DNS `postgres` и `rabbitmq`. Сети `edge` и `mcp` заданы через `!override` и включают прежние сети плюс сети этого наложения. Если другой файл добавляет сеть в тот же ключ, её нужно вписать сюда при слиянии.
+В Defense MCP обращается к `haproxy:8446` по сети `haproxy_front` с проверкой имени `edge`. Общей сети `mcp_core` у адаптера с Core в этом профиле нет. В Daily остаётся прямой mTLS до Core. Балансировщик проверяет готовность обеих реплик по HTTPS на порту 8445. Для внутреннего backend с другим портом проверки необходимо явно задавать `check-ssl`.
 
 ## Сертификаты
 
@@ -24,6 +24,7 @@ sh deploy/defense/run.sh up
 | Caddy → Web и MCP | тот же CA `deploy/defense/.local/ca.crt` | `web`, `mcp` |
 | Caddy → HAProxy | сертификат edge | `edge` |
 | HAProxy → Core `:8445` | `ca.crt` edge, тот же издатель, что у Core | `core` |
+| MCP → HAProxy `:8446` | клиентский сертификат MCP и серверный сертификат edge | `edge` |
 | HAProxy → Core `:8446` | клиентский сертификат `deploy/defense/.local/mcp` | издатель `client-ca` |
 | WAF → Caddy | `ca.crt`, сертификат и ключ edge | SNI `edge` |
 | k6 → `:9443` | сервер — `deploy/defense/.local/ca.crt`, клиент — `deploy/defense/.local/mcp/client.crt` и `client.key` | `https://localhost:9443` |
@@ -156,7 +157,6 @@ ACL WAF пропускает loopback и частные сети с приори
 
 - `sh deploy/defense/edge/check.sh` из корня репозитория проверяет синтаксис сценариев, самопроверки правил WAF и DNS-пакета и `docker compose config`. Контейнеры эта команда не запускает.
 - Локальные результаты 11 запросов и k6 с двумя контейнерами приведены в [журнале](../../../docs/progress.md). Сравнение одной и двух ВМ, исключение и возврат реплики остаются открытыми.
-- Перехват имени `core` для MCP сделан сервисом `edge-dns`. На живом DNS Docker это не смотрели. Если MCP не резолвит имена, наложение MCP в `compose.yaml` — ключи `mcp.dns`, `mcp.networks`, `edge-dns`.
 - Образы `haproxy:2.8-alpine` и `python:3.12-alpine` без digest: digest в этой сессии не запрашивался.
 - Отзыв сертификата входа Daily этим каталогом не выполняется.
 - Порт 8404 на хосте — статистика прокси БД, не API HAProxy. Метрики HAProxy читает контейнер `edge` в сети `edge_core`: `http://haproxy:8404/metrics`.

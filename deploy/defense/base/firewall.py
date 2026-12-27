@@ -29,6 +29,8 @@ FLOWS = [
     ("edge", "haproxy", 8445, "AVD-F03"),
     ("edge", "core", 8445, "AVD-F03"),
     ("mcp", "core", 8446, "AVD-F04"),
+    ("mcp", "haproxy", 8446, "AVD-F04"),
+    ("haproxy", "core", 8446, "AVD-F05"),
     ("haproxy", "core", 8445, "AVD-F05"),
     ("core", "postgres", 5432, "AVD-F07"),
     ("core", "redis", 6379, "AVD-F11"),

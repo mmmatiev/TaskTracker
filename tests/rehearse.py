@@ -54,6 +54,7 @@ def exercise():
     tasks.exercise(db, cookie, csrf, session)
     send = agent_flow.owner(cookie, csrf)
     agent_flow.handshake(send)
+    agent_flow.personal_move(send)
     agent_flow.client(agent_flow.reads(send))
     agent_flow.assignments(send)
     agent_flow.project_work(send)

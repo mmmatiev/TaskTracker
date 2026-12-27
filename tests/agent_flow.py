@@ -85,6 +85,17 @@ def handshake(send):
     new = send("POST", path + "/token", {"expected_version": 2})["secret"]
     rpc(token, "ping", expected=401)
     rpc(new, "ping")
+    other = agent(send, "executor")[1]
+    version = send("GET", "/settings")["workspace_version"]
+    pause = send("POST", "/agents/access", {"expected_version": version, "suspended": True})
+    for current in (new, other):
+        rpc(current, "ping", expected=403)
+    send(
+        "POST",
+        "/agents/access",
+        {"expected_version": pause["workspace_version"], "suspended": False},
+    )
+    rpc(other, "ping")
     send("POST", path + "/access", {"expected_version": 3, "state": "suspended"})
     rpc(new, "ping", expected=403)
     print("MCP negotiation, role, credential rotation and suspension OK")
@@ -185,6 +196,19 @@ def reads(send):
     args = {"task_id": task["id"]}
     require(tool(token, "get_task", args)["version"] == 2, "updated task")
     tool(token, "get_task", args)
+    tool(
+        token,
+        "update_task",
+        dict(
+            args,
+            action="patch",
+            patch={"due": None},
+            expected_version=2,
+            idempotency_key=str(uuid.uuid4()),
+        ),
+        "FORBIDDEN",
+    )
+    require(send("GET", "/tasks/" + task["id"])["version"] == 2, "viewer changed task")
     long_text = '"' * 64000 + "ёж"
     send(
         "PUT", "/projects/" + project + "/context", {"expected_version": 1, "content_md": long_text}
@@ -210,6 +234,14 @@ def reads(send):
         {"mode": "delta", "limit": 1, "cursor": delta["delta_cursor"]},
         "RESET_REQUIRED",
     )
+    permissions(send, uid, [grants[0]])
+    tool(
+        token,
+        "get_project_context",
+        {"project_id": project, "content_cursor": first_part["next_content_cursor"]},
+        "RESET_REQUIRED",
+    )
+    tool(token, "get_project_context", {"project_id": project}, "NOT_FOUND")
     print("MCP filtered search, snapshot watermark, delta, access revocation and reset OK")
     return token
 
@@ -247,6 +279,20 @@ def assignments(send):
     require(
         send("GET", path + "/assignment")["attempt"]["state"] == "assigned", "read accepted task"
     )
+
+    tool(
+        token,
+        "update_task",
+        {
+            "task_id": tid,
+            "expected_version": args["expected_version"],
+            "action": "patch",
+            "patch": {"due": None},
+            "idempotency_key": str(uuid.uuid4()),
+        },
+        "NOT_FOUND",
+    )
+    require(send("GET", path)["version"] == args["expected_version"], "personal due changed")
 
     def accept(key):
         return rpc(
@@ -323,6 +369,8 @@ def assignments(send):
         path + "/attempts/" + new["attempt"]["id"] + "/cancel",
         {"expected_version": new["task"]["version"], "reason": "cancel"},
     )
+    permissions(send, uid, [])
+    tool(token, "report_progress", progress, "NOT_FOUND")
     print("MCP terms, concurrent accept, progress, reassignment, late write and cancellation OK")
 
 
@@ -331,16 +379,14 @@ def project_work(send):
     path = "/projects/" + project + "/context"
     send("PUT", path, {"expected_version": 1, "content_md": "v2 initial"})
     grants = [grant(p, "project", project) for p in ("read_task", "read_project")]
-    _, one = agent(send, "executor", grants + [grant("create_task", "project", project)])
+    first_user, one = agent(send, "executor", grants + [grant("create_task", "project", project)])
     uid, two = agent(send, "executor", grants)
-    aid = send("GET", "/agents?limit=100")["items"]
     create = {"idempotency_key": str(uuid.uuid4()), "project_id": project, "title": "P2 exercise"}
     created = tool(one, "create_task", create)
     require(created == tool(one, "create_task", create), "create replay")
     task = created["data"]
     tid = task["id"]
-    first_user = task["assignee_id"]
-    require(any(a["id"] == first_user for a in aid), "creator missing")
+    require(task["assignee_id"] == first_user, "creator missing")
     taskpath = "/tasks/" + tid
     terms = {"expected_result_md": "review", "acceptance_criteria": ["complete"], "materials": []}
 
@@ -523,3 +569,46 @@ def lanes(send, owner_id):
     tool(token, "get_schedule", params, "NOT_FOUND")
     require(not tool(token, "get_schedule", own)["intervals"], "terms revoked")
     print("Agent lanes, busy redaction, free windows and revocation OK", flush=True)
+
+
+def personal_move(send):
+    tag = str(uuid.uuid4())[:8]
+    project = send("POST", "/projects", {"name": "Private " + tag}, 201)["id"]
+    task = send("POST", "/tasks", {"title": "hidden " + tag}, 201)
+    tid = task["id"]
+    path = "/tasks/" + tid
+    viewers = [agent(send, role)[1] for role in ("viewer", "executor")]
+
+    def private():
+        for token in viewers:
+            tool(token, "get_task", {"task_id": tid}, "NOT_FOUND")
+            tool(token, "get_task_context", {"task_id": tid}, "NOT_FOUND")
+            require(
+                not tool(token, "search", {"q": tag, "types": ["task"]})["items"], "private search"
+            )
+            require(not tool(token, "get_my_tasks", {})["items"], "private snapshot")
+        require(send("GET", path)["title"] == task["title"], "owner lost task")
+
+    private()
+    preview = send(
+        "POST",
+        path + "/move/preview",
+        {
+            "expected_version": task["version"],
+            "project_id": project,
+            "section_id": None,
+            "parent_id": None,
+        },
+    )
+    send(
+        "POST",
+        path + "/move",
+        {
+            "expected_version": task["version"],
+            "preview_token": preview["preview_token"],
+            "confirm": True,
+        },
+    )
+    private()
+    require(send("GET", path)["project_id"] == project, "move did not commit")
+    print("Private task before and after transfer inaccessible to both roles OK")

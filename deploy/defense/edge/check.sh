@@ -10,9 +10,8 @@ sh -n demo.sh
 sh -n check.sh
 sh -n vms/start.sh
 sh -n pods/apply.sh
-python3 -m py_compile waf.py edge_dns.py
+python3 -m py_compile waf.py
 python3 waf.py --self-test
-python3 edge_dns.py --self-test
 cd ../..
 COMPOSE_PROJECT_NAME=axis-defense \
 AXIS_PROFILE=defense \

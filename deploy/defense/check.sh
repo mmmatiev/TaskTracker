@@ -34,7 +34,6 @@ python3 -m py_compile \
   "$HERE/logs/alert/watcher.py" \
   "$HERE/logs/graylog/bootstrap.py" \
   "$HERE/edge/waf.py" \
-  "$HERE/edge/edge_dns.py" \
   "$ROOT/services/core/axis_core/metrics.py" \
   "$ROOT/services/worker/axis_worker/metrics.py"
 
@@ -87,6 +86,10 @@ if missing:
     sys.exit("missing services: " + ", ".join(missing))
 if doc.get("name") != "axis-defense":
     sys.exit("project name is not axis-defense")
+
+mcp = services["mcp"]
+if mcp["environment"].get("AXIS_MCP_BALANCED") != "1" or "haproxy_front" not in mcp["networks"] or "mcp_core" in mcp["networks"]:
+    sys.exit("MCP must use HAProxy without a direct Core network")
 
 found = []
 

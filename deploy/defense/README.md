@@ -113,7 +113,7 @@ docker compose -p axis-defense \
 
 | Состав | Сумма лимитов | Что это значит |
 |---|---|---|
-| `up` | около 3,7 ГиБ | edge 128, web 128, core 512×2, mcp 256, worker 256, postgres 768, redis 192, rabbitmq 768, haproxy 64, waf 64, edge-dns 32. Вместе с ОС на 4 ГиБ тесно |
+| `up` | около 3,7 ГиБ | edge 128, web 128, core 512×2, mcp 256, worker 256, postgres 768, redis 192, rabbitmq 768, haproxy 64, waf 64. Вместе с ОС на 4 ГиБ тесно |
 | `full graylog` | около 10 ГиБ лимитов | Вместо одиноких postgres и rabbitmq — прокси, `pg1`/`pg2` по 512, `mq1`–`mq3` по 512, etcd 128×3, Prometheus и Grafana, Graylog с Data Node 1536 и Mongo 512 |
 | `full elk` или `splunk` | тот же порядок | Elasticsearch или Splunk сами по 1,5–3 ГиБ лимита |
 

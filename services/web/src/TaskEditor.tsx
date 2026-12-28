@@ -1,3 +1,4 @@
+import { ReviewPanel } from "./ReviewPanel";
 import { AssignmentPanel } from "./AssignmentPanel";
 import { SeriesPanel } from "./SeriesPanel";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
@@ -1353,6 +1354,22 @@ export function TaskEditor({
                 </div>
               </div>
             )}
+            <ReviewPanel
+              task={task}
+              key={task.id}
+              session={session}
+              timezone={zone}
+              locked={
+                busy ||
+                Boolean(conflict) ||
+                fieldsChanged() ||
+                locationChanged()
+              }
+              onChanged={async () => {
+                await loadCard(task.id);
+                await onChanged();
+              }}
+            />
             <AssignmentPanel
               task={task}
               agents={agents}

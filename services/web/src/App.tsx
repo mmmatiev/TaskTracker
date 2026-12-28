@@ -1,3 +1,4 @@
+import { AttentionPanel } from "./AttentionPanel";
 import { PlanningSettings } from "./PlanningSettings";
 import { useWorkspaceEvents } from "./useWorkspaceEvents";
 import {
@@ -1828,6 +1829,16 @@ export function App() {
               Обновить
             </button>
           </div>
+        )}
+        {panel === "today" && (
+          <AttentionPanel
+            projects={projects}
+            session={session}
+            zone={zone}
+            revision={calendarRevision}
+            onOpen={openTask}
+            onChanged={refreshAll}
+          />
         )}
         {panel === "settings" ? (
           <div className="content">

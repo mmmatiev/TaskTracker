@@ -448,6 +448,10 @@ export function CalendarView({
   }
 
   function openEditor(interval: Interval) {
+    if (interval.kind === "review" && interval.task_id) {
+      onOpen(interval.task_id);
+      return;
+    }
     const zoneName = isTimeZone(interval.timezone) ? interval.timezone : zone;
     const start = rfc3339ToLocal(interval.start_at, zoneName);
     const end = rfc3339ToLocal(interval.end_at, zoneName);

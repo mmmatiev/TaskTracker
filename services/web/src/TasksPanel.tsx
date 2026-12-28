@@ -273,8 +273,13 @@ export function TasksPanel({
 }) {
   const [showFilters, setShowFilters] = useState(false);
   const filtered = useMemo(
-    () => (panel === "today" ? tasks : applyLocalFilters(tasks, filters, zone)),
-    [tasks, filters, zone, panel],
+    () =>
+      panel === "today"
+        ? tasks.filter(
+            (t) => !t.assignee_id || t.assignee_id === session.user_id,
+          )
+        : applyLocalFilters(tasks, filters, zone),
+    [tasks, filters, zone, panel, session.user_id],
   );
   const titles = useMemo(
     () => new Map(tasks.map((task) => [task.id, task.title])),

@@ -9,7 +9,7 @@ from access import call
 from smoke import require, compose
 
 
-def rpc(token, method, params=None, expected=200):
+def rpc(token, method, params=None, expected=200, *, discard_body=False):
     origin = os.environ["AXIS_ORIGIN"]
     conn = http.client.HTTPSConnection(
         origin.removeprefix("https://"),
@@ -32,10 +32,13 @@ def rpc(token, method, params=None, expected=200):
             },
         )
         response = conn.getresponse()
-        data = response.read()
         require(
             response.status == expected, f"MCP {method}: {response.status}, expected {expected}"
         )
+        if discard_body:
+            response.close()
+            return
+        data = response.read()
         require(len(data) <= 262144, "MCP response too large")
         if expected == 429:
             require(response.getheader("Retry-After") == "60", "missing Retry-After")

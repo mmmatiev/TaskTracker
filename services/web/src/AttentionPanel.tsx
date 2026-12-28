@@ -28,6 +28,7 @@ import type { ApiError, Project, Session } from "./types";
 
 export function DecisionActions({
   decision,
+  preview,
   result,
   taskVersion,
   draft,
@@ -40,6 +41,7 @@ export function DecisionActions({
   onResolve,
 }: {
   decision: Decision;
+  preview?: string | null;
   result: ResultVersion | null;
   taskVersion: number;
   draft: DecisionDraft;
@@ -98,7 +100,11 @@ export function DecisionActions({
       )}
       {decision.kind === "question" && (
         <>
-          {decision.text_md ? <MarkdownView source={decision.text_md} /> : null}
+          {decision.text_md &&
+            (decision.text_md !== preview ||
+              /[`*_[#>]/.test(decision.text_md)) && (
+              <MarkdownView source={decision.text_md} />
+            )}
           {options.length > 0 && (
             <fieldset disabled={locked}>
               <legend>Вариант ответа</legend>
@@ -393,6 +399,7 @@ function InlineDecision({
       {detail && (
         <DecisionActions
           decision={detail.decision}
+          preview={row.preview}
           result={detail.result}
           taskVersion={row.task_version}
           draft={draft}

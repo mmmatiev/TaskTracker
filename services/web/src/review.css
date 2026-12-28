@@ -79,18 +79,14 @@
   color: var(--danger);
   min-height: 1.2em;
 }
-@media (min-width: 720px) {
-  .rv-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-}
 @media (max-width: 390px) {
   .rv-head,
   .rv-actions button,
-  .rv-body input,
+  .rv-choice,
+  .rv-body input:not([type="radio"]),
   .rv-body textarea,
   .rv-body select,
-  .rv-panel input,
+  .rv-panel input:not([type="radio"]),
   .rv-panel textarea,
   .rv-panel select {
     min-height: 44px;
@@ -107,7 +103,7 @@
   flex: 0 1 auto;
   overflow: auto;
   min-height: 82px;
-  max-height: 40dvh;
+  max-height: 24dvh;
   padding: 0 var(--pad) 8px;
   border-bottom: 1px solid var(--line);
 }
@@ -143,9 +139,6 @@
   grid-template-columns: repeat(auto-fit, minmax(min(126px, 100%), 1fr));
 }
 
-.rv-panel.attention {
-  max-height: 24dvh;
-}
 .rv-panel.attention.reading {
   max-height: 55dvh;
 }
@@ -166,7 +159,7 @@
 .rv-bar .link {
   font-size: 13px;
   white-space: nowrap;
-  min-height: 34px;
+  min-height: 44px;
 }
 .rv-panel.attention.full {
   flex: 1;

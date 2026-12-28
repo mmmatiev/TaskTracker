@@ -3,7 +3,7 @@
 import uuid
 from urllib.parse import quote
 
-from agent_flow import agent, grant, tool
+from agent_flow import agent, grant, rpc, tool
 from smoke import require
 
 
@@ -111,7 +111,12 @@ def exercise(send, owner_id):
         if step == 1:
             note = w.question("FYI", False)
         args = w.args(body_md="result " + str(step), links=[{"url": "https://example.org"}])
+        # I2: the transport delivered the headers, but the client lost the outcome.
+        rpc(w.token, "tools/call", {"name": "submit_result", "arguments": args}, discard_body=True)
+        committed = w.results()
+        require(len(committed) == step, "submission not committed before retry")
         receipt = tool(w.token, "submit_result", args)
+        require(receipt["data"]["result"]["id"] == committed[0]["id"], "retry changed result ID")
         require(receipt == tool(w.token, "submit_result", args), "submit replay")
         tool(w.token, "submit_result", dict(args, body_md="different"), "IDEMPOTENCY_MISMATCH")
         data = w.advance(receipt["data"])
@@ -239,6 +244,32 @@ def calendar_flow(send, owner_id):
     require(
         windows() == [("09:00", "12:30"), ("13:00", "14:00"), ("15:00", "18:00")], "owner windows"
     )
+    send(
+        "POST",
+        intervals,
+        dict(
+            kind="task_plan",
+            participant_id=w.uid,
+            task_id=w.tid,
+            expected_version=w.v,
+            **span("10:00", "12:00"),
+        ),
+        201,
+    )
+    w.v = send("GET", w.path)["version"]
+    today = f"/today?date={day}&timezone=UTC"
+    hidden = send("GET", today)
+    visible = send("GET", today + "&agent_ids=" + w.uid)
+    require(
+        not hidden["agent_lanes"] and len(visible["agent_lanes"][0]["schedule"]["items"]) == 1,
+        "agent lane visibility",
+    )
+    expected = [("09:00", "12:30"), ("13:00", "14:00"), ("15:00", "18:00")]
+    for snapshot in (hidden, visible):
+        actual = [
+            (s["start_at"][11:16], s["end_at"][11:16]) for s in snapshot["free_slots"]["items"]
+        ]
+        require(actual == expected, "lane changed reserved owner windows")
     proposal = w.write(
         "request_input",
         kind="reschedule",

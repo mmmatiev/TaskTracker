@@ -1169,6 +1169,7 @@ hr {
   font-weight: 600;
 }
 .link:hover {
+  color: var(--accent);
   background: var(--hover);
 }
 

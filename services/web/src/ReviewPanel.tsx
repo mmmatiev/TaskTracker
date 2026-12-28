@@ -386,12 +386,18 @@ export function ReviewPanel({
                 }
               </strong>
               {d.text_md && <MarkdownView source={d.text_md} />}
-              <p>
-                {d.response?.text_md ||
-                  d.options?.find((o) => o.id === d.response?.option_id)
-                    ?.label ||
-                  d.response?.reason}
-              </p>
+              {d.response?.option_id && (
+                <p>
+                  {
+                    d.options?.find((o) => o.id === d.response?.option_id)
+                      ?.label
+                  }
+                </p>
+              )}
+              {d.response?.text_md && (
+                <MarkdownView source={d.response.text_md} />
+              )}
+              {d.response?.reason && <p>{d.response.reason}</p>}
             </div>
           ))}
         </details>

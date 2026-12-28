@@ -33,6 +33,14 @@ spec:
         - name: core
           image: axis-core:defense
           imagePullPolicy: IfNotPresent
+          readinessProbe:
+            httpGet:
+              scheme: HTTPS
+              path: /ready
+              port: api
+            periodSeconds: 4
+            timeoutSeconds: 3
+            failureThreshold: 2
           env:
             - name: AXIS_PROFILE
               value: defense
@@ -102,6 +110,11 @@ data:
         acl api path_beg /api/v1
         http-request deny if !api
         default_backend cores
+    frontend from_k6
+        bind 127.0.0.1:9443 ssl crt /run/axis/tls.pem ca-file /run/axis/client-ca.crt verify required
+        acl probe path /api/v1/demo/hello
+        http-request deny unless probe METH_GET
+        default_backend cores
     frontend observe
         bind 127.0.0.1:8404
         acl metrics path /metrics
@@ -113,7 +126,7 @@ data:
         http-check send meth GET uri /ready ver HTTP/1.1 hdr Host core
         http-check expect status 200
         http-response set-header X-Axis-Replica %[srv_name]
-        server-template core 1-2 axis-core.axis-defense.svc.cluster.local:8445 check resolvers kube init-addr none resolve-prefer ipv4 inter 2s fall 3 rise 2 ssl verify required ca-file /run/axis/ca.crt sni str("core") check-sni str("core")
+        server-template core 1-2 axis-core.axis-defense.svc.cluster.local:8445 check resolvers kube init-addr none resolve-prefer ipv4 inter 2s fall 3 rise 2 ssl verify required ca-file /run/axis/ca.crt sni str("core") check-sni core verifyhost core
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -134,6 +147,10 @@ spec:
         - name: haproxy
           image: haproxy:2.8-alpine
           args: ["-W", "-db", "-f", "/usr/local/etc/haproxy/haproxy.cfg"]
+          readinessProbe:
+            tcpSocket:
+              port: api
+            periodSeconds: 3
           ports:
             - name: api
               containerPort: 8445

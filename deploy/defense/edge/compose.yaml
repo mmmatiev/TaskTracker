@@ -99,7 +99,7 @@ services:
       - ./.local/edge/tls.key:/run/axis/tls.key:ro
       - caddy_admin:/run/caddy-admin:ro
     healthcheck:
-      test: ["CMD", "python", "-c", "import socket,ssl; ctx=ssl.create_default_context(cafile='/run/axis/ca.crt'); raw=socket.create_connection(('127.0.0.1',8447),3); tls=ctx.wrap_socket(raw,server_hostname='localhost'); tls.sendall(b'GET /waf/live HTTP/1.0\\r\\n\\r\\n'); data=tls.recv(128); raise SystemExit(0 if b' 200 ' in data else 1)"]
+      test: ["CMD", "python", "-c", "import os,socket,ssl; ctx=ssl.create_default_context(cafile=os.environ.get('WAF_PROBE_CA','/run/axis/ca.crt')); raw=socket.create_connection(('127.0.0.1',8447),3); tls=ctx.wrap_socket(raw,server_hostname='localhost'); tls.sendall(b'GET /waf/live HTTP/1.0\\r\\n\\r\\n'); data=tls.recv(128); raise SystemExit(0 if b' 200 ' in data else 1)"]
       interval: 5s
       timeout: 4s
       retries: 12

@@ -1,7 +1,6 @@
 #!/bin/sh
-# Synthetic PKI for the two-VM path only. Compose uses deploy/.local from
-# deploy/prepare.sh. Daily does not keep the CA key, so this script cannot
-# reissue the ingress certificate. No production material.
+# Synthetic PKI for the VM path or the optional WAF rotation overlay.
+# Default Defense uses defense/.local. No production material.
 set -eu
 cd "$(dirname "$0")"
 umask 077
@@ -123,7 +122,8 @@ else
     echo "No installation CA at deploy/.local/ca.crt. Upstream verify needs run/haproxy/upstream-ca.crt."
 fi
 
-chmod 755 "$root/out" "$root/out"/* "$root/out"/vm "$root/out"/vm/* 2>/dev/null || true
+chmod 700 "$root/out"
+chmod 755 "$root/out"/* "$root/out"/vm "$root/out"/vm/* 2>/dev/null || true
 chmod 444 "$root/out"/edge/* "$root/out"/haproxy/* "$root/out"/waf/* "$root/out"/k6/* \
     "$root/out"/vm/core-a/* "$root/out"/vm/core-b/* "$root/out"/vm/haproxy/* \
     "$root/out"/ca/ca.crt "$root/out"/ca/crl.pem "$root/out"/client-ca/ca.crt \
@@ -134,4 +134,4 @@ touch "$root/out/.complete"
 mv "$root/out" run
 trap - EXIT
 rm -rf "$root"
-echo "Prepared deploy/defense/edge/run for the two-VM path. Compose ingress stays on deploy/.local."
+echo "Prepared deploy/defense/edge/run for VMs or rotation.yaml. Default Compose ingress stays unchanged."

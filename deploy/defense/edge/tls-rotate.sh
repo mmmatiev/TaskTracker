@@ -1,7 +1,7 @@
 #!/bin/sh
 # Replace a certificate under run/ and revoke the previous serial.
 # This does not rotate deploy/.local: Daily prepare.sh discards the CA key.
-# Compose ingress https://localhost:19464 keeps the Daily edge certificate.
+# Default Defense ingress keeps its own certificate without rotation.yaml.
 set -eu
 cd "$(dirname "$0")"
 umask 077
@@ -20,8 +20,8 @@ rev=$(date -u +%y%m%d%H%M%SZ)
 
 gencrl() {
     ca=$1 dest=$2
-    (cd "$ca" && openssl ca -config openssl.cnf -gencrl -out crl.pem)
-    cp "$ca/crl.pem" "$dest"
+    (cd "$ca" && openssl ca -config openssl.cnf -gencrl -out crl.new && mv -f crl.new crl.pem)
+    install -m 0444 "$ca/crl.pem" "$dest"
 }
 
 issue_leaf() {
@@ -41,9 +41,9 @@ issue_leaf() {
         -extfile "$work/extensions" -out "$work/leaf.crt"
     printf 'V\t%s\t\t%s\tunknown\t/CN=%s\n' "$exp" "$serial" "$cn" >> "$ca/index.txt"
     printf '%s\n' "$serial" > "$work/leaf.serial"
-    mv "$work/leaf.crt" "$dest.crt"
-    mv "$work/leaf.key" "$dest.key"
-    mv "$work/leaf.serial" "$dest.serial"
+    mv -f "$work/leaf.crt" "$dest.crt"
+    mv -f "$work/leaf.key" "$dest.key"
+    mv -f "$work/leaf.serial" "$dest.serial"
     rm -rf "$work"
 }
 
@@ -77,24 +77,24 @@ verify_pair() {
 
 if [ "$kind" = server ]; then
     old_serial=$(cat run/edge/tls.serial)
-    cp run/edge/tls.crt run/edge/old.crt
+    install -m 0444 run/edge/tls.crt run/edge/old.crt
     mark_revoked run/ca "$old_serial"
     issue_leaf run/ca edge run/edge/tls serverAuth \
         "DNS:edge,DNS:localhost,IP:127.0.0.1,IP:10.214.61.3"
-    cp run/ca/ca.crt run/edge/ca.crt
+    install -m 0444 run/ca/ca.crt run/edge/ca.crt
     gencrl run/ca run/edge/server.crl
     verify_pair run/ca/ca.crt run/edge/server.crl run/edge/old.crt run/edge/tls.crt
     echo "Edge certificate replaced. Old serial $old_serial is revoked. New serial $(cat run/edge/tls.serial)."
-    echo "Restart edge, then: openssl s_client -connect 127.0.0.1:19464 -servername localhost -CAfile deploy/defense/edge/run/ca/ca.crt </dev/null | openssl x509 -noout -serial"
+    echo "With rotation.yaml restart waf, then from repository root: openssl s_client -connect 127.0.0.1:19464 -servername localhost -CAfile deploy/defense/edge/run/ca/ca.crt </dev/null | openssl x509 -noout -serial"
     exit 0
 fi
 
 old_serial=$(cat run/k6/client.serial)
-cp run/k6/client.crt run/k6/old.crt
+install -m 0444 run/k6/client.crt run/k6/old.crt
 mark_revoked run/client-ca "$old_serial"
 issue_leaf run/client-ca k6 run/k6/client clientAuth "DNS:k6"
 gencrl run/client-ca run/haproxy/client.crl
-cp run/haproxy/client.crl run/vm/haproxy/client.crl
+install -m 0444 run/haproxy/client.crl run/vm/haproxy/client.crl
 verify_pair run/client-ca/ca.crt run/haproxy/client.crl run/k6/old.crt run/k6/client.crt
 echo "k6 client replaced. Old serial $old_serial is revoked. New serial $(cat run/k6/client.serial)."
 echo "Restart haproxy so the CRL is reloaded. The old client certificate must be rejected on :9443."

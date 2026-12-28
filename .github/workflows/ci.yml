@@ -23,6 +23,12 @@ jobs:
         run: |
           sh deploy/defense/check.sh
           sh deploy/defense/edge/check.sh
+          mkdir -p "$RUNNER_TEMP/axis-rotation"
+          cp deploy/defense/edge/{prepare,tls-rotate}.sh "$RUNNER_TEMP/axis-rotation/"
+          sh "$RUNNER_TEMP/axis-rotation/prepare.sh"
+          for leaf in server client server client; do
+            sh "$RUNNER_TEMP/axis-rotation/tls-rotate.sh" "$leaf"
+          done
           sh deploy/defense/metrics/check.sh
           sh deploy/defense/logs/config-check.sh
           cp -R deploy/defense/logs "$RUNNER_TEMP/axis-logs"

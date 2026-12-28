@@ -29,7 +29,7 @@ sh deploy/defense/run.sh up
 | WAF → Caddy | `ca.crt`, сертификат и ключ edge | SNI `edge` |
 | k6 → `:9443` | сервер — `deploy/defense/.local/ca.crt`, клиент — `deploy/defense/.local/mcp/client.crt` и `client.key` | `https://localhost:9443` |
 
-Отдельный CA в `run/` нужен только двум ВМ. Он не подменяет вход Compose.
+Отдельный CA в `run/` нужен для ВМ и учебной ротации. Он не подменяет вход Compose.
 
 ## Порты
 
@@ -124,22 +124,66 @@ sh deploy/defense/edge/vms/start.sh haproxy
 
 Пароли `postgres.password`, `redis.password` и `rabbitmq.password` кладут в `/run/axis` на ВМ отдельно. В репозиторий их не помещают. Пока их нет, процесс может слушать порт и не быть готовым.
 
-Учебный отзыв ключа ВМ, не вход Daily:
+## Отзыв и замена на учебном входе
+
+`prepare.sh` из этого каталога создаёт отдельного учебного издателя в `run/`. Секреты остаются на стенде. Профиль `rotation.yaml` нужен только для демонстрации на отдельном экземпляре Defense. Он подключает к WAF каталог с парой входного сертификата и меняет CA локальной проверки готовности. Доверие WAF к Caddy остаётся прежним. Ключи издателей в контейнеры не попадают.
+
+Запустите стандартный Defense. В отдельном терминале из каталога `deploy` выполните команды ниже. Во время показа у этого стенда другой CA. Завершив показ, верните стандартный вход последними тремя командами.
 
 ```sh
-cd deploy && ./defense/edge/tls-rotate.sh server
-./defense/edge/tls-rotate.sh client
+sh defense/edge/prepare.sh
+export COMPOSE_PROJECT_NAME=axis-defense AXIS_PROFILE=defense AXIS_ORIGIN=https://localhost:19464
+standard=compose.yaml:defense/base/compose.yaml:defense/edge/compose.yaml:defense/wire.yaml
+export COMPOSE_FILE=$standard:defense/edge/rotation.yaml
+docker compose up -d --wait --no-deps --force-recreate waf
+check_ingress() {
+  ca=defense/edge/run/ca/ca.crt
+  curl -fsS --cacert "$ca" https://localhost:19464/ -o /dev/null || return 1
+  openssl s_client -connect 127.0.0.1:19464 -servername localhost -CAfile "$ca" \
+    -verify_return_error </dev/null 2>/dev/null | openssl x509 -noout -serial
+}
+check_ingress
+sh defense/edge/tls-rotate.sh server
+docker compose restart waf
+docker compose up -d --wait --no-deps waf
+check_ingress
+cat defense/edge/run/edge/tls.serial
+export COMPOSE_FILE=$standard
+docker compose up -d --wait --no-deps --force-recreate waf
+curl -fsS --cacert defense/.local/ca.crt https://localhost:19464/ -o /dev/null
 ```
 
-Команда считает отзыв состоявшимся только если старый сертификат не проходит `openssl verify -crl_check`, а новый проходит. Замена файла без этой проверки отзывом не является. Живой вход `https://localhost:19464` после этого не меняется: ключ издателя Daily уже удалён установщиком.
+Сверьте новый серийный номер с `tls.serial`. Для отзыва клиента выполните `sh defense/edge/tls-rotate.sh client`. Перенесите новую пару из `run/k6` на учебный генератор. Обновите `/etc/axis/client.crl` на узле C из `run/vm/haproxy/client.crl`, проверьте конфигурацию и перезагрузите HAProxy. На новом соединении старый клиент должен получить отказ TLS, новый — 200 на GET hello и 403 на GET today. Правило CRL задано в `vms/haproxy.cfg`. Для обоих типов сертификатов скрипт сверяет старый и новый сертификат через `openssl verify -crl_check`. Обычная проверка цепочки клиентом сама по себе не подтверждает отзыв. Этот сценарий не меняет Daily.
 
-## Два pod
+## Два пода Core
+
+Для локального Kubernetes нужны два рабочих узла и образ `axis-core:defense` на обоих. Убедитесь, что выбран **тестовый** контекст kubectl. Сверьте адрес DNS в манифесте с ClusterIP `kube-system/kube-dns`. В пространстве `axis-defense` нужны доступные из подов сервисы `postgres`, `redis`, `rabbitmq` с TLS и применённые миграции Core. Допустимо соединить тестовые узлы с изолированными сетями сервисов и указать адреса через `hostAliases`. Рабочий запуск Compose на хосте сам по себе этих имён внутри кластера не создаёт.
+
+Создайте два Secret в `axis-defense` из тестовых материалов вне Git. Для `axis-core-run` нужны файлы из `deploy/defense/.local/core` (два CA, серверная пара и три файла паролей). Для `axis-haproxy-run` нужны `tls.pem` (сертификат с SAN localhost и ключ), `ca.crt` издателя Core с SAN core и `client-ca.crt` издателя нагрузочного клиента. Не включайте закрытые ключи CA.
 
 ```sh
 sh deploy/defense/edge/pods/apply.sh
+kubectl -n axis-defense get pods -l app=axis-core -o wide
+kubectl -n axis-defense port-forward --address 127.0.0.1 deployment/axis-haproxy 9443:9443
 ```
 
-Это `kubectl apply -f deploy/defense/edge/pods/core.yaml` и `kubectl -n axis-defense get pods -o wide`. В манифесте две реплики и обязательный anti-affinity по `kubernetes.io/hostname`. Сдача 6.1 — два разных узла в колонке NODE. Один узел условие не закрывает. Secret `axis-core-run` и `axis-haproxy-run` создают на кластере, не в git. DNS HAProxy в манифесте — `10.96.0.10`; перед запуском сверьте ClusterIP `kube-dns`.
+Проверьте разные NODE и готовность обоих подов. Если порт 9443 на хосте занят, запустите k6 в отдельном контейнере того же пода HAProxy с клиентской парой и CA. Доступ извне к порту нагрузки не нужен. При обновлении ConfigMap, смонтированной через subPath, выполните `kubectl -n axis-defense rollout restart deployment/axis-haproxy` до port-forward.
+
+Во втором терминале задайте `K6_CERT`, `K6_KEY` и `SSL_CERT_FILE` как в сравнении Compose. Сначала проверьте два разных значения X-Axis-Replica. Затем сравните одну и две реплики, дождавшись обновления DNS и успешных проверок после каждого изменения.
+
+```sh
+for count in 1 2; do
+  kubectl -n axis-defense scale deployment/axis-core --replicas="$count"
+  kubectl -n axis-defense rollout status deployment/axis-core --timeout=180s
+  for request in 1 2 3 4 5 6 7 8; do
+    curl -fsS --cacert "$SSL_CERT_FILE" --cert "$K6_CERT" --key "$K6_KEY" \
+      -D - -o /dev/null https://localhost:9443/api/v1/demo/hello | grep -i '^x-axis-replica:'
+  done
+  MODE="$count" k6 run deploy/defense/edge/k6/compare.js
+done
+```
+
+Если набор ответов ещё не совпадает с числом готовых реплик, повторите выборку и замер после стабилизации. Снимайте CPU и память каждого контейнера через kubelet stats либо `kubectl top pod --containers` при установленном metrics-server. В конце проверьте возврат двух подов. При прерывании верните `--replicas=2` вручную.
 
 ## Правила WAF
 
@@ -156,7 +200,7 @@ ACL WAF пропускает loopback и частные сети с приори
 ## Границы
 
 - `sh deploy/defense/edge/check.sh` из корня репозитория проверяет синтаксис сценариев, самопроверки правил WAF и DNS-пакета и `docker compose config`. Контейнеры эта команда не запускает.
-- Локальные результаты 11 запросов и k6 с двумя контейнерами приведены в [журнале](../../../docs/progress.md). Сравнение одной и двух ВМ, исключение и возврат реплики остаются открытыми.
+- Локальные результаты 11 запросов и k6 с двумя контейнерами приведены в [журнале](../../../docs/progress.md). Локальный прогон с двумя подами в kind описан в [отчёте М5](../../../docs/audit/m5.md). Вариант на отдельных ВМ не проверяли.
 - Образы `haproxy:2.8-alpine` и `python:3.12-alpine` без digest: digest в этой сессии не запрашивался.
 - Отзыв сертификата входа Daily этим каталогом не выполняется.
 - Порт 8404 на хосте — статистика прокси БД, не API HAProxy. Метрики HAProxy читает контейнер `edge` в сети `edge_core`: `http://haproxy:8404/metrics`.

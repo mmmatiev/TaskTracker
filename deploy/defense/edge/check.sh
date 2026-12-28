@@ -23,4 +23,9 @@ AXIS_PROFILE=defense \
 AXIS_ORIGIN=https://localhost:19464 \
 AXIS_CACHE_GENERATION=defense-v1 \
 docker compose --profile demo -f compose.yaml -f defense/edge/compose.yaml config --quiet
+COMPOSE_PROJECT_NAME=axis-defense \
+AXIS_PROFILE=defense \
+AXIS_ORIGIN=https://localhost:19464 \
+docker compose -f compose.yaml -f defense/base/compose.yaml -f defense/edge/compose.yaml \
+    -f defense/wire.yaml -f defense/edge/rotation.yaml config --quiet
 echo "edge check OK"

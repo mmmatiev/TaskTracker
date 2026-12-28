@@ -1,0 +1,9 @@
+# Optional, after wire.yaml. Only the public leaf changes. Caddy keeps its own CA.
+services:
+  waf:
+    environment:
+      WAF_CERT: /run/demo/tls.crt
+      WAF_KEY: /run/demo/tls.key
+      WAF_PROBE_CA: /run/demo/ca.crt
+    volumes:
+      - ./defense/edge/run/edge:/run/demo:ro

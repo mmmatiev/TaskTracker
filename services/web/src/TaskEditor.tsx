@@ -685,12 +685,12 @@ export function TaskEditor({
       return;
     }
     if (
-      action === "trash" &&
+      (action === "trash" || action === "cancel") &&
       task.active_attempt_id &&
       !reason.trim() &&
       !extra.reason
     ) {
-      setPendingLife("trash");
+      setPendingLife(action);
       return;
     }
     await command<Task>(
@@ -700,7 +700,8 @@ export function TaskEditor({
         expected_version: task.version,
         action,
         ...(reason.trim() ? { reason: reason.trim() } : {}),
-        ...(action === "trash" && task.active_attempt_id
+        ...((action === "cancel" || action === "trash") &&
+        task.active_attempt_id
           ? { cancel_attempt: true }
           : {}),
         ...extra,
@@ -1179,15 +1180,18 @@ export function TaskEditor({
                     Запланировать время
                   </button>
                 )}
-              {writable && task.status !== "done" && (
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => void run(() => lifecycle("complete"))}
-                >
-                  Завершить
-                </button>
-              )}
+              {writable &&
+                !task.active_attempt_id &&
+                task.status !== "cancelled" &&
+                task.status !== "done" && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void run(() => lifecycle("complete"))}
+                  >
+                    Завершить
+                  </button>
+                )}
               {writable &&
                 (task.status === "done" || task.status === "cancelled") && (
                   <button
@@ -1199,37 +1203,56 @@ export function TaskEditor({
                     Открыть заново
                   </button>
                 )}
-              {writable && task.status === "planned" && (
-                <button
-                  type="button"
-                  className="secondary"
-                  disabled={busy}
-                  onClick={() => void run(() => lifecycle("start"))}
-                >
-                  Начать
-                </button>
-              )}
-              {writable && task.status === "working" && (
-                <button
-                  type="button"
-                  className="secondary"
-                  disabled={busy}
-                  onClick={() => void run(() => lifecycle("pause"))}
-                >
-                  Пауза
-                </button>
-              )}
-              {writable && task.status === "paused" && (
-                <button
-                  type="button"
-                  className="secondary"
-                  disabled={busy}
-                  onClick={() => void run(() => lifecycle("start"))}
-                >
-                  Продолжить
-                </button>
-              )}
               {writable &&
+                !task.active_attempt_id &&
+                task.status === "blocked" && (
+                  <button
+                    type="button"
+                    className="secondary"
+                    disabled={busy}
+                    onClick={() => void run(() => lifecycle("start"))}
+                  >
+                    Продолжить самому
+                  </button>
+                )}
+              {writable &&
+                !task.active_attempt_id &&
+                task.status === "planned" && (
+                  <button
+                    type="button"
+                    className="secondary"
+                    disabled={busy}
+                    onClick={() => void run(() => lifecycle("start"))}
+                  >
+                    Начать
+                  </button>
+                )}
+              {writable &&
+                !task.active_attempt_id &&
+                task.status === "working" && (
+                  <button
+                    type="button"
+                    className="secondary"
+                    disabled={busy}
+                    onClick={() => void run(() => lifecycle("pause"))}
+                  >
+                    Пауза
+                  </button>
+                )}
+              {writable &&
+                !task.active_attempt_id &&
+                task.status === "paused" && (
+                  <button
+                    type="button"
+                    className="secondary"
+                    disabled={busy}
+                    onClick={() => void run(() => lifecycle("start"))}
+                  >
+                    Продолжить
+                  </button>
+                )}
+              {writable &&
+                !task.active_attempt_id &&
                 task.status !== "blocked" &&
                 !["done", "cancelled"].includes(task.status) && (
                   <button

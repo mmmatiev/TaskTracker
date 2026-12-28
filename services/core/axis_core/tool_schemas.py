@@ -376,7 +376,7 @@ class Question(AcceptBase):
     to_user_id: UuidStr
     text_md: Filled
     blocking: bool
-    options: list[Option] = Field(default_factory=list, max_length=100)
+    options: list[Option] = Field(default_factory=list, max_length=20)
     due: Due | None = None
 
 

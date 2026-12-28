@@ -232,11 +232,9 @@ def resolve(conn, actor, uid, body):
     moved = None
     if kind == "question":
         if outcome == "answer":
-            if option is None and not text_ok(text, empty=False):
+            if (option is None or text is not None) and not text_ok(text, empty=False):
                 fail(422, "VALIDATION_ERROR")
-            if option is not None and (
-                text is not None or not any(o["id"] == option for o in row["options"])
-            ):
+            if option is not None and not any(o["id"] == option for o in row["options"]):
                 fail(422, "VALIDATION_ERROR")
         elif outcome != "cancel":
             fail(422, "VALIDATION_ERROR")

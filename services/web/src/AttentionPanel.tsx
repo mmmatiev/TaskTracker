@@ -102,13 +102,22 @@ export function DecisionActions({
           {options.length > 0 && (
             <fieldset disabled={locked}>
               <legend>Вариант ответа</legend>
+              {draft.option_id && (
+                <button
+                  type="button"
+                  className="link"
+                  onClick={() => patch({ option_id: "" })}
+                >
+                  Снять выбор
+                </button>
+              )}
               {options.map((option) => (
                 <label className="inline rv-choice" key={option.id}>
                   <input
                     type="radio"
                     name={"opt-" + decision.id}
                     checked={draft.option_id === option.id}
-                    onChange={() => patch({ option_id: option.id, text: "" })}
+                    onChange={() => patch({ option_id: option.id })}
                   />
                   {option.label}
                 </label>
@@ -121,9 +130,7 @@ export function DecisionActions({
               rows={3}
               value={draft.text}
               disabled={locked}
-              onChange={(event) =>
-                patch({ text: event.target.value, option_id: "" })
-              }
+              onChange={(event) => patch({ text: event.target.value })}
             />
           </label>
           <label>
@@ -197,9 +204,7 @@ export function DecisionActions({
               rows={3}
               value={draft.text}
               disabled={locked}
-              onChange={(event) =>
-                patch({ text: event.target.value, option_id: "" })
-              }
+              onChange={(event) => patch({ text: event.target.value })}
             />
           </label>
           {kids && (
@@ -296,7 +301,10 @@ export function DecisionActions({
               className="secondary"
               disabled={locked}
               onClick={() =>
-                void send("reject", { reason: draft.reason.trim() })
+                void send(
+                  "reject",
+                  draft.reason.trim() ? { reason: draft.reason.trim() } : {},
+                )
               }
             >
               Отклонить

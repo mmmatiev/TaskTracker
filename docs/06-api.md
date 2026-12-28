@@ -171,7 +171,7 @@ Core сохраняет прошлые, пропущенные, завершён
 
 | Метод и путь | Доступ | Тело / параметры | Результат |
 |---|---|---|---|
-| `GET /tasks/{task_id}/assignment` | O, V/E при доступе | — | `Assignment` и снимок действующей попытки, если есть. Для владельца также `review_reservations` с действующими резервами |
+| `GET /tasks/{task_id}/assignment` | O, V/E при доступе | — | `Assignment` и снимок действующей попытки, если есть. Для владельца также `review_reservations` со всеми занятыми резервами, включая `finished` до явного освобождения |
 | `POST /tasks/{task_id}/assign` | O, +assign_task | `expected_version`, `agent_id`, `terms?` (обязательны при первом назначении), `previous_attempt_id?` (обязателен при замене живой попытки), `reason?` (обязательна при замене), `review_reservation?:{start_at,end_at,timezone,allow_overlap:false}` | `TransitionResult`, новый `Attempt`, при наличии резерв проверки |
 | `GET /tasks/{task_id}/attempts` | O, V/E при доступе | `limit?`, `cursor?` | Страница `Attempt` |
 | `GET /tasks/{task_id}/attempts/{attempt_id}` | O, V/E при доступе | — | `Attempt` |

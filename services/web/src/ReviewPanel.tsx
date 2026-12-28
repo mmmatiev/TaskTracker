@@ -51,6 +51,7 @@ export function ReviewPanel({
   const [results, setResults] = useState<ResultVersion[]>([]);
   const [picked, setPicked] = useState<string | null>(null);
   const [interval, setInterval] = useState<ReviewInterval | null>(null);
+  const [otherSlots, setOtherSlots] = useState<ReviewInterval[]>([]);
   const [day, setDay] = useState("");
   const [start, setStart] = useState("10:00");
   const [end, setEnd] = useState("10:30");
@@ -104,14 +105,22 @@ export function ReviewPanel({
     const nextResults = attemptId ? await loadResults(task.id, attemptId) : [];
     if (n !== seq.current) return;
     const nextInterval =
-      assignment.review_reservations.find((i) => i.attempt_id === live?.id) ??
-      assignment.review_reservations[0] ??
+      assignment.review_reservations.find(
+        (i) =>
+          i.attempt_id === live?.id && i.review_binding_state !== "finished",
+      ) ??
+      assignment.review_reservations.find(
+        (i) => i.review_binding_state === "needs_confirmation",
+      ) ??
       null;
     nextResults.sort((a, b) => b.number - a.number || a.id.localeCompare(b.id));
     setAttempt(live);
     setDecisions(nextDecisions);
     setResults(nextResults);
     setInterval(nextInterval);
+    setOtherSlots(
+      assignment.review_reservations.filter((i) => i.id !== nextInterval?.id),
+    );
     setPicked((current) => {
       if (current && nextResults.some((item) => item.id === current))
         return current;
@@ -235,15 +244,15 @@ export function ReviewPanel({
     });
   }
 
-  async function releaseSlot() {
-    if (!interval) return;
+  async function releaseSlot(slot = interval) {
+    if (!slot) return;
     await run(async () => {
       await command(
-        "/calendar/intervals/" + interval.id + "/release",
+        "/calendar/intervals/" + slot.id + "/release",
         "POST",
         {
           expected_version: task.version,
-          expected_interval_version: interval.version,
+          expected_interval_version: slot.version,
         },
         session.csrf_token,
       );
@@ -284,7 +293,14 @@ export function ReviewPanel({
   const currentId = attempt?.current_result_version_id ?? null;
   const stalePick = Boolean(picked && currentId && picked !== currentId);
 
-  if (!attempt && !decisions.length && !interval && !error) return null;
+  if (
+    !attempt &&
+    !decisions.length &&
+    !interval &&
+    !otherSlots.length &&
+    !error
+  )
+    return null;
   const previous = decisions.filter((d) => d.response);
   return (
     <section className="rv-panel project-block" aria-labelledby="review-title">
@@ -422,6 +438,24 @@ export function ReviewPanel({
             onResolve={(body) => resolve(decision, body)}
           />
         ))}
+      {otherSlots.map((slot) => (
+        <div className="rv-body" key={slot.id}>
+          <span>
+            {slot.review_binding_state === "finished"
+              ? "Проверка завершена"
+              : "Предыдущий резерв"}{" "}
+            · {rangeText(slot.start_at, slot.end_at, timezone)}
+          </span>
+          <button
+            type="button"
+            className="secondary"
+            disabled={busy}
+            onClick={() => void releaseSlot(slot)}
+          >
+            Освободить резерв
+          </button>
+        </div>
+      ))}
       {!attempt && interval && (
         <button
           type="button"

@@ -885,7 +885,7 @@ def read_assignment(conn, actor, task_id):
 
         rows = conn.execute(
             """SELECT * FROM calendar_interval WHERE task_id=%s AND assignment_id=%s
-               AND kind='review' AND state='active' AND review_binding<>'finished'
+               AND kind='review' AND state='active'
                ORDER BY starts_at,id""",
             (task["id"], assignment["id"]),
         ).fetchall()

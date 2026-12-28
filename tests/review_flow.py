@@ -90,7 +90,10 @@ def exercise(send, owner_id):
         w.resolve(one, "answer", text_md="primary")["attempt"]["state"] == "waiting", "first answer"
     )
     require(
-        w.resolve(two, "answer", option_id=two["options"][0]["id"])["attempt"]["state"] == "paused",
+        w.resolve(two, "answer", option_id=two["options"][0]["id"], text_md="Selected")["attempt"][
+            "state"
+        ]
+        == "paused",
         "last answer",
     )
     delta = tool(w.token, "get_my_tasks", dict(mode="delta", cursor=snapshot["delta_cursor"]))
@@ -98,6 +101,7 @@ def exercise(send, owner_id):
     require(
         len(answers) == 2
         and answers[0]["response"]["text_md"] == "primary"
+        and answers[1]["response"]["text_md"] == "Selected"
         and answers[1]["response"]["option_id"] == two["options"][0]["id"],
         "lost delta answers",
     )
@@ -293,6 +297,17 @@ def calendar_flow(send, owner_id):
     require(send("GET", path)["result_version_id"] == new["result_version_id"], "rebind")
     w.resolve(new, "accept")
     require(send("GET", path)["review_binding_state"] == "finished", "unfinished review")
+    finished = send("GET", w.path + "/assignment")["review_reservations"]
+    require(len(finished) == 1 and finished[0]["id"] == slot["id"], "lost finished reserve")
+    send(
+        "POST",
+        path + "/release",
+        dict(expected_version=w.v, expected_interval_version=finished[0]["version"]),
+    )
+    require(
+        windows() == [("09:00", "14:00"), ("15:00", "18:00")],
+        "finished release did not restore windows",
+    )
     print("M5 calendar, reservation conflict, replacement and exact binding OK")
 
 

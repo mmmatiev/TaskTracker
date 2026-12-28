@@ -50,6 +50,27 @@ class ToolSchemaTests(unittest.TestCase):
         self.assertEqual(error.exception.status_code, 422)
         self.assertEqual(error.exception.detail, "VALIDATION_ERROR")
 
+    def test_question_options_and_submit_version(self):
+        question = write(
+            attempt_id=ATTEMPT,
+            kind="question",
+            to_user_id=AGENT,
+            blocking=True,
+            text_md="?",
+            options=[{"label": str(i)} for i in range(20)],
+        )
+        validate("request_input", question)
+        self.invalid(
+            "request_input", dict(question, options=question["options"] + [{"label": "extra"}])
+        )
+        self.invalid("request_input", dict(question, blocking="true"))
+        self.invalid("request_input", dict(question, options=[{"id": ITEM, "label": "fake"}]))
+        validate(
+            "submit_result",
+            write(attempt_id=ATTEMPT, body_md="review", replaces_result_version_id=ITEM),
+        )
+        self.invalid("submit_result", write(attempt_id=ATTEMPT, body_md=" "))
+
     def test_tools_metadata(self):
         self.assertEqual(tuple(TOOLS), M5)
         for name in M5:

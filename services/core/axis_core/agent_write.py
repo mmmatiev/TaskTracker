@@ -296,6 +296,8 @@ def project_receipt(conn, actor, operation, args, data):
     if "task" not in data:
         return card
     data["task"] = card
+    if data.get("result") and "title" not in card:
+        data["result"] = {"id": data["result"]["id"]}
     if data.get("attempt"):
         data["attempt"] = scrub_attempt(conn, actor, data["attempt"])
         if not can_read_terms(conn, actor, row):

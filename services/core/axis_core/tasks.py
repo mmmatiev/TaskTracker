@@ -493,8 +493,8 @@ def history_dto(row):
 def write_history(conn, actor_id, task, action, data=None):
     conn.execute(
         """INSERT INTO history_event(workspace_id,entity_kind,entity_id,action,actor_type,actor_id,
-           task_id,task_version,operation_id,data,attempt_id)
-           VALUES(%s,'task',%s,%s,'user',%s,%s,%s,%s,%s,%s)""",
+           task_id,task_version,operation_id,data,attempt_id,decision_id,result_version_id)
+           VALUES(%s,'task',%s,%s,'user',%s,%s,%s,%s,%s,%s,%s,%s)""",
         (
             task["workspace_id"],
             task["id"],
@@ -505,6 +505,8 @@ def write_history(conn, actor_id, task, action, data=None):
             db.operation_id.get(),
             Jsonb(data or {}),
             (data or {}).get("attempt_id"),
+            (data or {}).get("decision_id"),
+            (data or {}).get("result_version_id"),
         ),
     )
     record(conn, actor_id, action, task["id"], "task", task["version"])

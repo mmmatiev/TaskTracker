@@ -11,7 +11,7 @@ AGENT = "30000000-0000-4000-8000-000000000001"
 KEY = "40000000-0000-4000-8000-000000000001"
 ITEM = "50000000-0000-4000-8000-000000000001"
 PROJECT = "60000000-0000-4000-8000-000000000001"
-M4 = (
+M5 = (
     "get_my_tasks",
     "get_task",
     "get_task_context",
@@ -23,6 +23,8 @@ M4 = (
     "update_task",
     "accept_task",
     "report_progress",
+    "request_input",
+    "submit_result",
 )
 READ = {
     "get_my_tasks",
@@ -49,8 +51,8 @@ class ToolSchemaTests(unittest.TestCase):
         self.assertEqual(error.exception.detail, "VALIDATION_ERROR")
 
     def test_tools_metadata(self):
-        self.assertEqual(tuple(TOOLS), M4)
-        for name in M4:
+        self.assertEqual(tuple(TOOLS), M5)
+        for name in M5:
             tool = TOOLS[name]
             self.assertEqual(
                 set(tool), {"name", "description", "inputSchema", "annotations", "outputSchema"}

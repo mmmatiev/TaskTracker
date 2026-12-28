@@ -57,13 +57,15 @@ def audit(conn, actor_id, action, target_id=None):
     )
 
 
-def record_change(conn, entity_kind, entity_id, entity_version, action="upsert"):
+def record_change(
+    conn, entity_kind, entity_id, entity_version, action="upsert", *, task_id=None, attempt_id=None
+):
     row = conn.execute(
         "UPDATE workspace SET change_position=change_position+1 RETURNING id, change_position"
     ).fetchone()
     conn.execute(
         """INSERT INTO change_entry(workspace_id,position,entity_kind,entity_id,entity_version,
-        action,operation_id) VALUES(%s,%s,%s,%s,%s,%s,%s)""",
+        action,operation_id,task_id,attempt_id) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
         (
             row["id"],
             row["change_position"],
@@ -72,6 +74,8 @@ def record_change(conn, entity_kind, entity_id, entity_version, action="upsert")
             entity_version,
             action,
             operation_id.get(),
+            task_id,
+            attempt_id,
         ),
     )
 

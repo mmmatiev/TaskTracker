@@ -547,6 +547,12 @@ def close_attempt(conn, attempt, reason):
     return load_attempt(conn, attempt["workspace_id"], attempt["id"])
 
 
+def close_pending(conn, actor, task, attempt, reason, next_attempt_id=None):
+    from axis_core.decisions import cancel_pending
+
+    cancel_pending(conn, actor, task, attempt["id"], reason)
+
+
 def snapshot_context(conn, task):
     if not task["project_id"]:
         return None, None
@@ -665,6 +671,8 @@ def assign(conn, actor, task_id, body):
         completed_at=None,
     )
     attempt = load_attempt(conn, actor["workspace_id"], attempt_id)
+    if live:
+        close_pending(conn, actor, updated, live, now_reason, attempt_id)
     write_event(
         conn,
         actor["id"],
@@ -797,6 +805,8 @@ def transition(conn, actor, operation, args):
         bump_task(conn, task["id"], **task_fields) if task_fields else bump_task(conn, task["id"])
     )
     fresh = load_attempt(conn, actor["workspace_id"], attempt["id"])
+    if fresh["state"] == "closed":
+        close_pending(conn, actor, updated, attempt, args["reason"])
     write_event(
         conn,
         actor["id"],
@@ -836,6 +846,7 @@ def cancel_attempt(conn, actor, task_id, attempt_id, body):
         conn, task["id"], status="blocked", blocked_reason=body["reason"], assignee_id=None
     )
     fresh = load_attempt(conn, actor["workspace_id"], attempt["id"])
+    close_pending(conn, actor, updated, attempt, body["reason"])
     write_event(
         conn, actor["id"], updated, "attempt.cancel", attempt["id"], {"reason": body["reason"]}
     )

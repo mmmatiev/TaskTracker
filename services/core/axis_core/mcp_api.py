@@ -7,6 +7,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.encoders import jsonable_encoder
 from axis_core import (
     assignments,
+    decisions,
     agent_write,
     agent_content,
     agent_read,
@@ -20,7 +21,14 @@ from axis_core import (
 
 router = APIRouter()
 HANDSHAKE = {"initialize", "notifications/initialized", "ping", "list_tools"}
-WRITES = {"create_task", "update_task", "accept_task", "report_progress"}
+WRITES = {
+    "create_task",
+    "update_task",
+    "accept_task",
+    "report_progress",
+    "request_input",
+    "submit_result",
+}
 ENABLED = frozenset(tool_schemas.TOOLS)
 
 
@@ -51,7 +59,9 @@ def allowed_tools(actor, grants):
     if "change_due" in permissions or "assign_task" in permissions:
         tools.add("update_task")
     if actor["role"] == "executor":
-        tools.update({"accept_task", "report_progress", "update_task"})
+        tools.update(
+            {"accept_task", "report_progress", "request_input", "submit_result", "update_task"}
+        )
     return sorted(tools & ENABLED)
 
 
@@ -144,6 +154,8 @@ def dispatch(conn, actor, request, operation, args, secret):
 
             def execute():
                 body = {k: v for k, v in args.items() if k != "idempotency_key"}
+                if operation in ("request_input", "submit_result"):
+                    return decisions.transition(conn, actor, operation, body)
                 return assignments.transition(conn, actor, operation, body)
 
         result = db.command(

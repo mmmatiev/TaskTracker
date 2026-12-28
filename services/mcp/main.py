@@ -22,7 +22,7 @@ logger = logging.getLogger("axis.mcp")
 MAX_BODY = 256 * 1024
 BALANCED = os.environ.get("AXIS_MCP_BALANCED") == "1"
 CORE_URL = "https://haproxy:8446" if BALANCED else "https://core:8446"
-M4_TOOLS = frozenset(
+ENABLED_TOOLS = frozenset(
     {
         "get_my_tasks",
         "get_task",
@@ -35,6 +35,8 @@ M4_TOOLS = frozenset(
         "update_task",
         "accept_task",
         "report_progress",
+        "request_input",
+        "submit_result",
     }
 )
 CONTEXT_OPS = {
@@ -196,7 +198,7 @@ async def handle(request: Request, rid: str):
         return rest_error(400, "INVALID_REQUEST", rid, "Unsupported MCP version.")
     name = params.get("name") if isinstance(params, dict) else None
     operation = CONTEXT_OPS.get(method)
-    if method == "tools/call" and isinstance(name, str) and name in M4_TOOLS:
+    if method == "tools/call" and isinstance(name, str) and name in ENABLED_TOOLS:
         operation = name
     response = await core_post(
         "/internal/v1/auth/agent-context",
@@ -248,7 +250,7 @@ async def handle(request: Request, rid: str):
         tools = [
             tool
             for tool in context.get("tools", [])
-            if tool["name"] in M4_TOOLS and tool["name"] in context["allowed_tools"]
+            if tool["name"] in ENABLED_TOOLS and tool["name"] in context["allowed_tools"]
         ]
         return rpc_result(rid, mid, {"tools": tools})
     arguments = params.get("arguments", {})

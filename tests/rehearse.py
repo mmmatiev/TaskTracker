@@ -3,6 +3,7 @@
 import os
 import access
 import agent_flow
+import review_flow
 import projects
 import planning
 import recovery
@@ -61,6 +62,7 @@ def exercise():
     agent_flow.delegation(send)
     agent_flow.lanes(send, session["user_id"])
 
+    review_flow.exercise(send, session["user_id"])
     for profile in ("daily", "defense", "local"):
         os.environ["AXIS_PROFILE"] = profile
         compose("up", "-d", "--no-deps", "--wait", "--wait-timeout", "60", "core")

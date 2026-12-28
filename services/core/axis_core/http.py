@@ -12,6 +12,8 @@ from axis_core.db import request_id
 from axis_core.metrics import note_acceptance_conflict, observe_http
 
 MESSAGES = {
+    "STALE_RESULT": "Версия результата изменилась. Откройте новую сдачу.",
+    "DECISION_CLOSED": "Запрос уже закрыт.",
     "ATTEMPT_CLOSED": "Попытка уже закрыта. Обновите карточку.",
     "MISSING_ACCESS": "Исполнителю не хватает доступа к условиям или материалам.",
     "ACTIVE_ATTEMPT": "Сначала отмените действующее поручение.",

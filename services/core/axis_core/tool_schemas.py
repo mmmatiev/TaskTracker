@@ -349,6 +349,25 @@ class AcceptBase(Strict):
     idempotency_key: UuidStr
 
 
+class Option(Strict):
+    label: Title
+
+
+class Question(AcceptBase):
+    kind: Literal["question"]
+    to_user_id: UuidStr
+    text_md: Filled
+    blocking: bool
+    options: list[Option] = Field(default_factory=list, max_length=100)
+    due: Due | None = None
+
+
+class SubmitResult(AcceptBase):
+    body_md: Filled
+    links: Links = Field(default_factory=list)
+    replaces_result_version_id: UuidStr | None = None
+
+
 class AcceptYes(AcceptBase):
     action: Literal["accept"]
     reason: Filled | None = None
@@ -419,6 +438,8 @@ ADAPTERS = {
     "update_task": TypeAdapter(UpdateTask),
     "accept_task": TypeAdapter(AcceptTask),
     "report_progress": TypeAdapter(ReportProgress),
+    "request_input": TypeAdapter(Question),
+    "submit_result": TypeAdapter(SubmitResult),
 }
 
 TOOLS = {
@@ -486,6 +507,18 @@ TOOLS = {
         "report_progress",
         "Начало, ход, пауза, возобновление или ошибка попытки.",
         ADAPTERS["report_progress"],
+        CHANGE,
+    ),
+    "request_input": _tool(
+        "request_input",
+        "Запросить решение владельца для своей попытки.",
+        ADAPTERS["request_input"],
+        CHANGE,
+    ),
+    "submit_result": _tool(
+        "submit_result",
+        "Передать новую версию результата на проверку.",
+        ADAPTERS["submit_result"],
         CHANGE,
     ),
 }

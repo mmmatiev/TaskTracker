@@ -70,11 +70,11 @@ class ToolSchemaTests(unittest.TestCase):
                 self.assertEqual(annotations, {"readOnlyHint": False, "destructiveHint": True})
         include = TOOLS["get_task"]["inputSchema"]["properties"]["include"]
         parts = TOOLS["get_task_context"]["inputSchema"]["properties"]["parts"]
-        self.assertNotIn("decisions", str(include))
-        self.assertNotIn("results", str(include))
-        self.assertNotIn("result_version_id", TOOLS["get_task"]["inputSchema"]["properties"])
-        self.assertNotIn("decisions", str(parts))
-        self.assertNotIn("review_reservation", str(parts))
+        self.assertIn("decisions", str(include))
+        self.assertIn("results", str(include))
+        self.assertIn("result_version_id", TOOLS["get_task"]["inputSchema"]["properties"])
+        self.assertIn("decisions", str(parts))
+        self.assertIn("review_reservation", str(parts))
         self.assertIn("oneOf", TOOLS["update_task"]["inputSchema"])
 
     def test_valid_reads_keep_raw_strings(self):
@@ -169,9 +169,9 @@ class ToolSchemaTests(unittest.TestCase):
     def test_rejects_invalid_and_m5(self):
         self.invalid("request_input", {"task_id": TASK})
         self.invalid("submit_result", {"task_id": TASK})
-        self.invalid("get_task", {"task_id": TASK, "include": ["decisions"]})
-        self.invalid("get_task", {"task_id": TASK, "result_version_id": ITEM})
-        self.invalid("get_task_context", {"task_id": TASK, "parts": ["review_reservation"]})
+        validate("get_task", {"task_id": TASK, "include": ["decisions"]})
+        validate("get_task", {"task_id": TASK, "result_version_id": ITEM})
+        validate("get_task_context", {"task_id": TASK, "parts": ["review_reservation"]})
         self.invalid("get_task", "bad")
         self.invalid("get_task", {"task_id": 1})
         self.invalid("get_task", {"task_id": TASK, "extra": True})

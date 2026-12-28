@@ -40,11 +40,19 @@ from axis_core.tasks import (
     summary_dto,
 )
 
-INCLUDES = ("checklist", "assignment", "attempts", "comments", "history")
-PAGED = ("checklist", "attempts", "comments", "history")
-PARTS = ("terms", "context", "previous_attempts", "materials", "eligible_agents")
-SKIP_PARTS = ("decisions", "review_reservation")
-SKIP_INCLUDE = ("decisions", "results")
+from axis_core import reservations, review_read
+
+INCLUDES = ("decisions", "results", "checklist", "assignment", "attempts", "comments", "history")
+PAGED = ("decisions", "results", "checklist", "attempts", "comments", "history")
+PARTS = (
+    "decisions",
+    "review_reservation",
+    "terms",
+    "context",
+    "previous_attempts",
+    "materials",
+    "eligible_agents",
+)
 HISTORY_IDS = ("child_id", "parent_id", "task_id")
 HISTORY_TEXT = ("content_md", "markdown", "instructions", "body_md", "description_md")
 TERMS_SUMMARY = ("id", "version", "status", "due", "active_attempt_id")
@@ -374,6 +382,10 @@ def page_attempts(conn, actor, task, limit, cursor, secret, mine_only=False, as_
 
 
 def page_section(conn, actor, task, name, limit, cursor, secret, as_of):
+    if name == "decisions":
+        return review_read.page_decisions(conn, actor, task, limit, cursor, secret, as_of)
+    if name == "results":
+        return review_read.page_results(conn, actor, task, limit, cursor, secret, as_of)
     if name == "attempts":
         return page_attempts(conn, actor, task, limit, cursor, secret, as_of=as_of)
     kind = "comments" if name == "comments" else name
@@ -480,14 +492,14 @@ def context_page(actor, task, kind, items, limit, cursor, secret, attempt_id, as
 
 
 def get_task(conn, actor, args, secret):
-    if args.get("result_version_id") is not None:
-        fail(422, "VALIDATION_ERROR")
     row = load_task_row(conn, actor, args.get("task_id"))
     if not can_read_task(conn, actor, row):
         fail(404, "NOT_FOUND")
+    if args.get("result_version_id") is not None:
+        return review_read.exact_result(conn, actor, row, args["result_version_id"])
     data = card_dto(conn, actor, row)
     include = as_list(args.get("include")) or []
-    if set(include) & set(SKIP_INCLUDE) or set(include) - set(INCLUDES):
+    if set(include) - set(INCLUDES):
         fail(422, "VALIDATION_ERROR")
     section = args.get("section")
     if section is not None and section not in PAGED:
@@ -523,15 +535,35 @@ def get_task_context(conn, actor, args, secret):
         fail(404, "NOT_FOUND")
     parts = as_list(args.get("parts"))
     if parts is None:
-        parts = ["terms", "context"]
-    if set(parts) - set(PARTS) - set(SKIP_PARTS):
+        parts = ["terms", "context", "decisions"]
+    if set(parts) - set(PARTS):
         fail(422, "VALIDATION_ERROR")
     parts = [name for name in parts if name in PARTS]
     section = args.get("section")
-    if section is not None and section not in ("previous_attempts", "materials", "eligible_agents"):
+    if section is not None and section not in (
+        "decisions",
+        "previous_attempts",
+        "materials",
+        "eligible_agents",
+    ):
         fail(422, "VALIDATION_ERROR")
     if args.get("cursor") and not section:
         fail(422, "VALIDATION_ERROR")
+    limit, cursor = page_args(args)
+    if review_read.closed_own(attempt, actor) and (
+        not card or review_read.wants_attempt_decisions(args, attempt, actor)
+    ):
+        if not terms_ok or not review_read.wants_attempt_decisions(args, attempt, actor):
+            fail(404, "NOT_FOUND")
+        decisions = review_read.page_decisions(
+            conn, actor, row, limit, cursor, secret, args.get("as_of"), attempt["id"], True, True
+        )
+        return dict(
+            task_id=str(row["id"]),
+            attempt_id=str(attempt["id"]),
+            decisions=decisions,
+            as_of=decisions["as_of"],
+        )
     assignment = fetch_assignment(conn, actor["workspace_id"], row["id"])
     own_active = None
     if attempt and str(attempt["agent_id"]) == str(actor["id"]) and not attempt.get("ended_at"):
@@ -566,9 +598,25 @@ def get_task_context(conn, actor, args, secret):
         block = context_block(conn, actor, row, attempt if (card or assigned) else None)
         if block is not None:
             data["project_context"] = block
-    limit, cursor = page_args(args)
-    if section or set(parts) & {"previous_attempts", "materials", "eligible_agents"}:
+    if "review_reservation" in parts and reservations.can_see_reservation(
+        conn, actor, row, attempt
+    ):
+        data["review_reservation"] = reservations.visible_reservation(conn, actor, row, attempt)
+    if section or set(parts) & {"decisions", "previous_attempts", "materials", "eligible_agents"}:
         data["as_of"] = args.get("as_of") or datetime.now(timezone.utc).isoformat()
+    if terms_ok and (section == "decisions" or (section is None and "decisions" in parts)):
+        data["decisions"] = review_read.page_decisions(
+            conn,
+            actor,
+            row,
+            limit,
+            cursor,
+            secret,
+            data["as_of"],
+            attempt["id"] if attempt else None,
+            not card,
+            True,
+        )
     if section == "previous_attempts" or (section is None and "previous_attempts" in parts):
         if card:
             data["previous_attempts"] = page_attempts(

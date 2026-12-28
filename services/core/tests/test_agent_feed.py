@@ -38,6 +38,8 @@ class FakeConn:
 
     def execute(self, sql, args=None):
         text, args = " ".join(sql.split()), list(args or [])
+        if "FROM decision" in sql:
+            return Result([])
         if "FOR SHARE" in text:
             return Result([{"id": args[0]}])
         if "FROM workspace" in text:

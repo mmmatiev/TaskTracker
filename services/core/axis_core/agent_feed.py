@@ -198,7 +198,7 @@ def load_attempt(conn, workspace_id, attempt_id):
     )
 
 
-def snapshot_item(conn, actor, grants, task, attempt):
+def snapshot_item(conn, actor, grants, task, attempt, as_of=None):
     visible_card = card_ok(actor, grants, task)
     attempt_id = attempt["id"] if attempt and attempt.get("ended_at") is None else None
     if actor["role"] == "viewer":
@@ -219,6 +219,15 @@ def snapshot_item(conn, actor, grants, task, attempt):
             item["attempt"] = view
         if changed is not None:
             item["context_changed"] = changed
+        if as_of and terms_ok(actor, grants, task):
+            rows = conn.execute(
+                """SELECT id,kind,blocking,to_user_id,status FROM decision
+                WHERE workspace_id=%s AND attempt_id=%s AND status='open' AND created_at<=%s ORDER BY created_at,id""",
+                (actor["workspace_id"], attempt["id"], as_of),
+            ).fetchall()
+            item["open_decisions"] = [
+                dict(r, id=str(r["id"]), to_user_id=str(r["to_user_id"])) for r in rows
+            ]
     return item
 
 
@@ -353,7 +362,7 @@ def collect_snapshot(conn, actor, grants, as_of, after_at, after_id, limit):
                 else card_ok(actor, grants, row)
             )
             if ok:
-                items.append(snapshot_item(conn, actor, grants, row, attempt))
+                items.append(snapshot_item(conn, actor, grants, row, attempt, as_of))
                 keys.append((scanned_at, scanned_id))
             if len(items) == limit + 1:
                 break
@@ -478,6 +487,28 @@ def change_item(conn, actor, grants, task, attempt, change_id, kind):
 
 def emit_entry(conn, actor, grants, entry, since):
     change_id, kind = str(entry["position"]), entry["entity_kind"]
+    if kind == "decision":
+        from axis_core.decisions import decision_dto
+
+        row = conn.execute(
+            "SELECT * FROM decision WHERE workspace_id=%s AND id=%s",
+            (actor["workspace_id"], entry["entity_id"]),
+        ).fetchone()
+        if not row or actor["id"] not in (row["from_user_id"], row["to_user_id"]):
+            return []
+        task = load_task(conn, actor["workspace_id"], row["task_id"])
+        if not task or not terms_ok(actor, grants, task):
+            reset()
+        return [
+            dict(
+                change_id=change_id,
+                kind=kind,
+                task_id=str(task["id"]),
+                task_version=task["version"],
+                attempt_id=str(row["attempt_id"]),
+                decision=decision_dto(row),
+            )
+        ]
     if kind == "project_context":
         if not can_read_project(conn, actor, entry["entity_id"]):
             return []

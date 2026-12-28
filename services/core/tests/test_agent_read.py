@@ -43,6 +43,8 @@ class FakeConn:
         params = tuple(params or ())
         text = " ".join(sql.split())
         store = self.store
+        if "FROM decision" in text or "FROM result_version" in text:
+            return Result([])
         if "FROM app_user u JOIN workspace w" in text:
             user = store["users"].get(sid(params[0]))
             if not user:
@@ -494,7 +496,7 @@ class AgentReadTests(unittest.TestCase):
         self.assertEqual(set(data["task"]), {"id", "version", "status", "due", "active_attempt_id"})
         self.assertEqual(data["terms"]["expected_result_md"], "Сделать")
         self.assertNotIn("title", data["task"])
-        self.assertNotIn("decisions", data)
+        self.assertEqual(data["decisions"]["items"], [])
 
     def test_card_read_redacts_hidden_parent_history_and_links(self):
         task = self.visible_project_task()
@@ -650,22 +652,21 @@ class AgentReadTests(unittest.TestCase):
         self.assertEqual(block["used_project_id"], sid(self.project_id))
         self.assertEqual(block["project_id"], sid(other))
 
-    def test_decisions_results_and_unknown_operations_are_rejected(self):
+    def test_empty_decisions_results_and_unknown_operations(self):
         self.visible_project_task()
         self.store["grants"] = [
             grant(self.agent_id, "read_task", "allow", "task", self.task_id, self.workspace_id)
         ]
-        self.fail_status(
-            422,
-            read,
+        data = read(
             self.conn,
             self.actor,
             "get_task",
             {"task_id": sid(self.task_id), "include": ["results"]},
             SECRET,
         )
+        self.assertEqual(data["sections"]["results"]["items"], [])
         self.fail_status(
-            422,
+            404,
             read,
             self.conn,
             self.actor,
@@ -681,7 +682,7 @@ class AgentReadTests(unittest.TestCase):
             {"task_id": sid(self.task_id), "parts": ["terms", "decisions"]},
             SECRET,
         )
-        self.assertNotIn("decisions", data)
+        self.assertEqual(data["decisions"]["items"], [])
         self.assertIn("terms", data)
 
     def test_search_rechecks_actor_and_fills_visible_attempt(self):

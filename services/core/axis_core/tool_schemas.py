@@ -207,21 +207,39 @@ class GetMyTasks(ContentPage):
 
 
 class GetTask(ContentPage):
+    result_version_id: UuidStr | None = None
     task_id: UuidStr
-    include: list[Literal["checklist", "assignment", "attempts", "comments", "history"]] | None = (
-        None
-    )
-    section: Literal["checklist", "attempts", "comments", "history"] | None = None
+    include: (
+        list[
+            Literal[
+                "checklist", "assignment", "attempts", "decisions", "results", "comments", "history"
+            ]
+        ]
+        | None
+    ) = None
+    section: (
+        Literal["checklist", "attempts", "decisions", "results", "comments", "history"] | None
+    ) = None
 
 
 class GetTaskContext(ContentPage):
     task_id: UuidStr
     attempt_id: UuidStr | None = None
     parts: (
-        list[Literal["terms", "context", "previous_attempts", "materials", "eligible_agents"]]
+        list[
+            Literal[
+                "terms",
+                "context",
+                "review_reservation",
+                "decisions",
+                "previous_attempts",
+                "materials",
+                "eligible_agents",
+            ]
+        ]
         | None
     ) = None
-    section: Literal["previous_attempts", "materials", "eligible_agents"] | None = None
+    section: Literal["decisions", "previous_attempts", "materials", "eligible_agents"] | None = None
 
 
 class GetProjectContext(Strict):

@@ -75,6 +75,11 @@ class Work:
 def exercise(send, owner_id):
     w = Work(send, owner_id)
     one, two = w.question("Sources?"), w.question("Format?")
+    snapshot = tool(w.token, "get_my_tasks", {})
+    require(
+        [d["id"] for d in snapshot["items"][0]["open_decisions"]] == [one["id"], two["id"]],
+        "snapshot lost question",
+    )
     require(
         w.resolve(one, "answer", 422, option_id=two["options"][0]["id"]) == "VALIDATION_ERROR",
         "wrong option",
@@ -85,6 +90,14 @@ def exercise(send, owner_id):
     require(
         w.resolve(two, "answer", option_id=two["options"][0]["id"])["attempt"]["state"] == "paused",
         "last answer",
+    )
+    delta = tool(w.token, "get_my_tasks", dict(mode="delta", cursor=snapshot["delta_cursor"]))
+    answers = [i["decision"] for i in delta["items"] if i["kind"] == "decision"]
+    require(
+        len(answers) == 2
+        and answers[0]["response"]["text_md"] == "primary"
+        and answers[1]["response"]["option_id"] == two["options"][0]["id"],
+        "lost delta answers",
     )
     for step in (1, 2):
         tool(w.token, "submit_result", w.args(body_md="early"), "INVALID_TRANSITION")
@@ -109,9 +122,31 @@ def exercise(send, owner_id):
             require(w.resolve(row, "rework", 422) == "VALIDATION_ERROR", "empty rework")
             w.resolve(row, "rework", text_md="fix")
         else:
+            snapshot = tool(w.token, "get_my_tasks", {})
             require(w.resolve(row, "accept")["task"]["status"] == "done", "accept")
     require(
         send("GET", "/decisions/" + note["id"])["status"] == "cancelled", "question not cancelled"
+    )
+    delta = tool(w.token, "get_my_tasks", dict(mode="delta", cursor=snapshot["delta_cursor"]))
+    require(
+        delta["items"][-1]["kind"] == "remove"
+        and any(i.get("decision", {}).get("status") == "accepted" for i in delta["items"][:-1]),
+        "decision before remove",
+    )
+    context = dict(task_id=w.tid, attempt_id=w.aid, parts=["decisions"], limit=1)
+    first = tool(w.token, "get_task_context", context)
+    require("task" not in first and first["decisions"]["next_cursor"], "closed attempt data")
+    second = tool(
+        w.token,
+        "get_task_context",
+        dict(context, section="decisions", cursor=first["decisions"]["next_cursor"]),
+    )
+    require(second["decisions"]["items"][0]["id"] == two["id"], "cursor skipped answer")
+    tool(
+        w.token,
+        "get_task",
+        dict(task_id=w.tid, result_version_id=row["result_version_id"]),
+        "NOT_FOUND",
     )
     events = []
     query = ""
@@ -192,6 +227,8 @@ def calendar_flow(send, owner_id):
     event("14:00", "15:00")
     w = Work(send, owner_id, ("propose_reschedule", "read_task"), span("12:30", "13:00"))
     slot = w.slot
+    ctx = tool(w.token, "get_task_context", dict(task_id=w.tid, parts=["review_reservation"]))
+    require(ctx["review_reservation"]["interval_id"] == slot["id"], "own reserve")
     path = intervals + "/" + slot["id"]
     require(
         windows() == [("09:00", "12:30"), ("13:00", "14:00"), ("15:00", "18:00")], "owner windows"
@@ -222,6 +259,16 @@ def calendar_flow(send, owner_id):
     new = w.write(
         "submit_result", body_md="second", replaces_result_version_id=old["result_version_id"]
     )["decision"]
+    detail = tool(
+        w.token, "get_task", dict(task_id=w.tid, result_version_id=old["result_version_id"])
+    )
+    require(detail["body_md"] == "first", "exact version")
+    detail = tool(w.token, "get_task", dict(task_id=w.tid, include=["results", "decisions"]))
+    require(
+        len(detail["sections"]["results"]["items"]) == 2
+        and len(detail["sections"]["decisions"]["items"]) == 3,
+        "review sections",
+    )
     require(w.resolve(old, "accept", 409) == "STALE_RESULT", "accepted old version")
     slot = send("GET", path)
     require(

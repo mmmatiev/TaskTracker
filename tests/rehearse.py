@@ -45,7 +45,7 @@ def exercise():
     migrate("downgrade", "base")
     require(db("SELECT to_regclass('public.workspace') IS NULL") == "t", "Downgrade failed")
     migrate("upgrade", "head")
-    print("Alembic 008 → base → 008 OK")
+    print("Alembic 009 → base → 009 OK")
     compose("up", "-d", "--wait", "--no-deps", "core")
     readiness()
     cookie, csrf, session = access.exercise(db)

@@ -880,6 +880,16 @@ def read_assignment(conn, actor, task_id):
             fail(404, "NOT_FOUND")
     data = present_assignment(conn, actor, task, assignment)
     data["attempt"] = present_attempt(conn, actor, task, live) if live else None
+    if actor["role"] == "owner":
+        from axis_core.calendar import present_all
+
+        rows = conn.execute(
+            """SELECT * FROM calendar_interval WHERE task_id=%s AND assignment_id=%s
+               AND kind='review' AND state='active' AND review_binding<>'finished'
+               ORDER BY starts_at,id""",
+            (task["id"], assignment["id"]),
+        ).fetchall()
+        data["review_reservations"] = present_all(conn, rows)
     return data
 
 

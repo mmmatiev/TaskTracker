@@ -8,6 +8,8 @@ from fastapi.responses import JSONResponse
 from axis_core import (
     agents,
     assignments,
+    today,
+    attention,
     decisions,
     calendar,
     http,
@@ -46,6 +48,8 @@ public_app.include_router(preferences.router, prefix="/api/v1")
 public_app.include_router(sessions.router, prefix="/api/v1")
 public_app.include_router(agents.router, prefix="/api/v1")
 public_app.include_router(projects.router, prefix="/api/v1")
+public_app.include_router(today.router, prefix="/api/v1")
+public_app.include_router(attention.router, prefix="/api/v1")
 public_app.include_router(decisions.router, prefix="/api/v1")
 public_app.include_router(assignments.router, prefix="/api/v1")
 public_app.include_router(tasks.router, prefix="/api/v1")

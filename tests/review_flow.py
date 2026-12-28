@@ -8,10 +8,12 @@ from smoke import require
 
 
 class Work:
-    def __init__(self, send, owner_id, extra=(), reservation=None):
+    def __init__(self, send, owner_id, extra=(), reservation=None, due=None):
         self.send = send
         self.owner = owner_id
         task = {"title": "M5 " + str(uuid.uuid4())[:8]}
+        if due:
+            task["due"] = due
         if extra:
             task["project_id"] = send("POST", "/projects", {"name": task["title"]}, 201)["id"]
         self.tid = send("POST", "/tasks", task, 201)["id"]
@@ -322,3 +324,79 @@ def handoff(send, owner_id):
     task = send("POST", w.path + "/lifecycle", dict(action="start", expected_version=w.v))
     require(task["status"] == "working" and task["assignee_id"] == owner_id, "owner continuation")
     print("M5 late submission rejected and owner resumed OK")
+
+
+def today_flow(send, owner_id):
+    from datetime import date, timedelta
+
+    day = (date.today() + timedelta(days=400 + uuid.uuid4().int % 5000)).isoformat()
+    for priority in ["P2", "P1", "P4"]:
+        send("POST", "/tasks", dict(title="day", priority=priority, plan_date=day), 201)
+    w = Work(send, owner_id)
+    first, second = w.question("First"), w.question("Second")
+    base = f"/today?date={day}&timezone=UTC&agent_ids={w.uid}&limit=1"
+    snapshot = send("GET", base)
+    require(
+        snapshot["agent_lanes"][0]["agent_id"] == w.uid and snapshot["change_cursor"], "Today lane"
+    )
+    planned = snapshot["day_tasks"]
+    require(planned["items"][0]["priority"] == "P1", "Today day tasks")
+    nxt = "&cursor=" + quote(planned["next_cursor"], safe="")
+    page = send("GET", base + "&section=day_tasks" + nxt)
+    require(
+        page["items"][0]["priority"] == "P2" and page["as_of"] == snapshot["as_of"],
+        "Today continuation",
+    )
+    send("GET", base + "&section=attention" + nxt, None, 410)
+    att = send("GET", "/attention?kind=question&limit=1")
+    cursor = "/attention?kind=question&limit=1&cursor=" + quote(att["next_cursor"], safe="")
+    send("GET", cursor)
+    w.resolve(first, "answer", text_md="primary")
+    require(
+        send("GET", cursor, None, 410)["error"]["code"] == "RESET_REQUIRED", "outdated attention"
+    )
+    send("GET", base + "&section=day_tasks" + nxt, None, 410)
+    w.resolve(second, "cancel", reason="cancel")
+    w.write("report_progress", action="resume")
+    r = w.write("submit_result", body_md="final")["decision"]
+
+    def queue():
+        return [
+            i
+            for i in send("GET", "/today?section=attention&limit=100")["items"]
+            if i["task_id"] == w.tid
+        ]
+
+    require([i["kind"] for i in queue()] == ["result"], "result missing")
+    w.resolve(r, "reject", reason="mistake")
+    require([i["reason_code"] for i in queue()] == ["rejected"], "rejected task")
+    print("M5 Today, lane, priority, cursor reset and attention OK")
+
+
+def overdue_flow(send, owner_id):
+    from datetime import date, timedelta
+
+    day = (date.today() + timedelta(days=6000 + uuid.uuid4().int % 5000)).isoformat()
+    span = dict(start_at=day + "T12:30:00Z", end_at=day + "T13:00:00Z", timezone="UTC")
+    w = Work(send, owner_id, reservation=span, due=dict(kind="datetime", at="2020-01-01T10:00:00Z"))
+
+    def mine():
+        return [i for i in send("GET", "/attention?limit=100")["items"] if i["task_id"] == w.tid]
+
+    require([i["reason_code"] for i in mine()] == ["overdue"], "overdue")
+    path = "/calendar/intervals/" + w.slot["id"]
+    send(
+        "POST",
+        path + "/release",
+        dict(expected_version=w.v, expected_interval_version=w.slot["version"]),
+    )
+    w.v += 1
+    w.write("submit_result", body_md="late")
+    require([i["kind"] for i in mine()] == ["result"], "overdue survived submission")
+    require(send("GET", path)["state"] == "released", "late automatic reservation")
+    snapshot = send("GET", f"/today?date={day}&timezone=UTC")
+    require(
+        not snapshot["schedule"]["items"] and len(snapshot["free_slots"]["items"]) == 1,
+        "slot still busy",
+    )
+    print("M5 overdue became one review and released time stayed free")

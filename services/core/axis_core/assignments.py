@@ -42,6 +42,8 @@ from axis_core.tasks import (
     summary_dto,
 )
 
+from axis_core import reservations
+
 router = APIRouter()
 ACTIVE = ("assigned", "accepted", "working", "waiting", "paused", "review", "rework")
 ASSIGN_FIELDS = {
@@ -196,8 +198,7 @@ def validate_assign_body(body):
         fail(422, "VALIDATION_ERROR")
     if "terms" in body and body["terms"] is not None and not isinstance(body["terms"], dict):
         fail(422, "VALIDATION_ERROR")
-    if "review_reservation" in body and body["review_reservation"] is not None:
-        fail(422, "VALIDATION_ERROR")
+    reservations.validate_assign(body.get("review_reservation"))
     return body
 
 
@@ -551,6 +552,7 @@ def close_pending(conn, actor, task, attempt, reason, next_attempt_id=None):
     from axis_core.decisions import cancel_pending
 
     cancel_pending(conn, actor, task, attempt["id"], reason)
+    reservations.on_close(conn, actor, task, attempt, next_attempt_id)
 
 
 def snapshot_context(conn, task):
@@ -565,7 +567,7 @@ def snapshot_context(conn, task):
     return task["project_id"], project["current_context_revision"]
 
 
-def assign(conn, actor, task_id, body):
+def assign(conn, actor, task_id, body, secret=None):
     body = validate_assign_body(body)
     lock_workspace(conn, actor["workspace_id"])
     actor = load_actor(conn, actor["id"])
@@ -685,7 +687,16 @@ def assign(conn, actor, task_id, body):
             "reason": now_reason,
         },
     )
-    return transition_result(conn, actor, updated, attempt)
+    data = transition_result(conn, actor, updated, attempt)
+    if body.get("review_reservation"):
+        slot = reservations.create_on_assign(
+            conn, actor, secret, updated, attempt, body["review_reservation"]
+        )
+        data["review_reservation"] = slot
+        data["_versions"].append(
+            dict(resource_type="interval", id=slot["id"], version=slot["version"])
+        )
+    return data
 
 
 def require_current_executor(conn, actor, task, assignment, attempt):
@@ -750,7 +761,6 @@ def transition(conn, actor, operation, args):
             task_fields = {
                 "status": "blocked",
                 "blocked_reason": args["reason"],
-                "assignee_id": None,
             }
     elif action == "start":
         if attempt["state"] != "accepted":
@@ -800,7 +810,7 @@ def transition(conn, actor, operation, args):
             "UPDATE assignment SET active_attempt_id=NULL, updated_at=now() WHERE id=%s",
             (assignment["id"],),
         )
-        task_fields = {"status": "blocked", "blocked_reason": args["reason"], "assignee_id": None}
+        task_fields = {"status": "blocked", "blocked_reason": args["reason"]}
     updated = (
         bump_task(conn, task["id"], **task_fields) if task_fields else bump_task(conn, task["id"])
     )
@@ -842,9 +852,7 @@ def cancel_attempt(conn, actor, task_id, attempt_id, body):
         "UPDATE assignment SET active_attempt_id=NULL, updated_at=now(), updated_by=%s WHERE id=%s",
         (actor["id"], assignment["id"]),
     )
-    updated = bump_task(
-        conn, task["id"], status="blocked", blocked_reason=body["reason"], assignee_id=None
-    )
+    updated = bump_task(conn, task["id"], status="blocked", blocked_reason=body["reason"])
     fresh = load_attempt(conn, actor["workspace_id"], attempt["id"])
     close_pending(conn, actor, updated, attempt, body["reason"])
     write_event(
@@ -958,7 +966,7 @@ def post_assign(task_id: str, request: Request, response: Response, body: dict):
         actor = load_actor(conn, user["user_id"])
 
         def execute():
-            return assign(conn, actor, task_id, body)
+            return assign(conn, actor, task_id, body, request.cookies["__Host-axis_session"])
 
         result = db.command(conn, actor["id"], request, body, execute)
         attempt = result["data"].get("attempt") or {}

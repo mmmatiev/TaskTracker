@@ -362,6 +362,21 @@ class Question(AcceptBase):
     due: Due | None = None
 
 
+class ProposedTime(Strict):
+    start_at: DateTimeStr
+    end_at: DateTimeStr
+    timezone: ZoneStr
+
+
+class Reschedule(AcceptBase):
+    kind: Literal["reschedule"]
+    interval_id: UuidStr
+    expected_interval_version: Version
+    proposed: ProposedTime
+    reason: Filled
+    due: Due | None = None
+
+
 class SubmitResult(AcceptBase):
     body_md: Filled
     links: Links = Field(default_factory=list)
@@ -438,7 +453,7 @@ ADAPTERS = {
     "update_task": TypeAdapter(UpdateTask),
     "accept_task": TypeAdapter(AcceptTask),
     "report_progress": TypeAdapter(ReportProgress),
-    "request_input": TypeAdapter(Question),
+    "request_input": TypeAdapter(Annotated[Question | Reschedule, Field(discriminator="kind")]),
     "submit_result": TypeAdapter(SubmitResult),
 }
 

@@ -7,6 +7,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.encoders import jsonable_encoder
 from axis_core import (
     assignments,
+    reservations,
     decisions,
     agent_write,
     agent_content,
@@ -151,6 +152,13 @@ def dispatch(conn, actor, request, operation, args, secret):
                 or not assignments.can_read_terms(conn, actor, task)
             ):
                 raise HTTPException(404, "NOT_FOUND")
+
+            if (
+                operation == "request_input"
+                and args["kind"] == "reschedule"
+                and not reservations.can_see_reservation(conn, actor, task, attempt)
+            ):
+                raise HTTPException(403, "FORBIDDEN")
 
             def execute():
                 body = {k: v for k, v in args.items() if k != "idempotency_key"}

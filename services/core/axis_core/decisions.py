@@ -23,6 +23,8 @@ from axis_core.projects import (
     text_ok,
 )
 
+from axis_core import reservations, calendar
+
 router = APIRouter()
 STATES = {
     "answer": "answered",
@@ -89,6 +91,7 @@ def transition(conn, actor, operation, body):
     a.require_open_task(task)
     check_version(task, body["expected_version"])
     aid = attempt["id"]
+    proposal = None
     result = None
     fields = {}
     options = []
@@ -118,6 +121,9 @@ def transition(conn, actor, operation, body):
             (result["id"], aid),
         )
         fields = dict(status="review", blocked_reason=None)
+    elif body["kind"] == "reschedule":
+        kind = "reschedule"
+        proposal = reservations.proposal(conn, actor, task, attempt, body)
     else:
         kind = body["kind"]
         if parse_uuid(body["to_user_id"], 422) != actor["owner_id"]:
@@ -133,13 +139,15 @@ def transition(conn, actor, operation, body):
     task = tasks.bump_task(conn, task["id"], **fields)
     if result and replacing:
         cancel_pending(conn, actor, task, aid, "result_replaced", "review")
+    if result:
+        reservations.on_submission(conn, actor, task, attempt, result["id"])
     due = body.get("due")
     if due:
         parse_due(due)
     row = conn.execute(
         """INSERT INTO decision(workspace_id,task_id,attempt_id,kind,from_user_id,to_user_id,
-                        blocking,text_md,options,due,result_version_id)
-                        VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *""",
+                        blocking,text_md,options,due,result_version_id,interval_id,proposal)
+                        VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *""",
         (
             actor["workspace_id"],
             task["id"],
@@ -152,6 +160,8 @@ def transition(conn, actor, operation, body):
             Jsonb(options),
             Jsonb(due) if due else None,
             result["id"] if result else None,
+            body.get("interval_id"),
+            Jsonb(proposal) if proposal else None,
         ),
     ).fetchone()
     changed(conn, actor, task, row, "submit_result" if result else kind + ".open")
@@ -207,12 +217,19 @@ def resolve(conn, actor, uid, body):
     allowed = {"expected_version", "attempt_id", "outcome"}
     if kind == "review":
         allowed.add("result_version_id")
+    elif kind == "reschedule" and outcome == "accept":
+        extra["accept"] = {"expected_interval_version"}
     if not isinstance(outcome, str) or outcome not in extra or set(body) - allowed - extra[outcome]:
         fail(422, "VALIDATION_ERROR")
-    if outcome in ("reject", "cancel") and not text_ok(reason, empty=False):
+    if (
+        outcome in ("reject", "cancel")
+        and (kind != "reschedule" or reason is not None)
+        and not text_ok(reason, empty=False)
+    ):
         fail(422, "VALIDATION_ERROR")
     fields = {}
     terminal = False
+    moved = None
     if kind == "question":
         if outcome == "answer":
             if option is None and not text_ok(text, empty=False):
@@ -233,6 +250,15 @@ def resolve(conn, actor, uid, body):
         ):
             conn.execute("UPDATE attempt SET state='paused' WHERE id=%s", (aid,))
             fields = dict(status="paused", blocked_reason=None)
+    elif kind == "reschedule":
+        if outcome == "accept":
+            if not reservations.can_see_reservation(
+                conn, load_actor(conn, row["from_user_id"]), task, attempt
+            ):
+                fail(403, "FORBIDDEN")
+            moved = reservations.accept_proposal(conn, actor, task, attempt, row, body)
+        elif outcome not in ("reject", "cancel"):
+            fail(422, "VALIDATION_ERROR")
     elif kind == "review":
         if attempt["state"] != "review":
             fail(409, "INVALID_TRANSITION")
@@ -272,6 +298,11 @@ def resolve(conn, actor, uid, body):
     task = tasks.bump_task(conn, task["id"], **fields)
     row = respond(conn, actor, row, outcome, text_md=text, option_id=option, reason=reason)
     changed(conn, actor, task, row, kind + "." + outcome)
+    if kind == "review":
+        reservations.finish_review(conn, actor, task, attempt)
+    if moved:
+        calendar.remember(conn, actor["id"], task, "calendar.update", moved)
+        reservations.cancel_proposals(conn, actor, task, moved["id"], "interval_changed")
     if terminal:
         cancel_pending(conn, actor, task, aid, "attempt_finished")
     return dict(

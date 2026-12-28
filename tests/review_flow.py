@@ -11,7 +11,10 @@ class Work:
     def __init__(self, send, owner_id, extra=(), reservation=None):
         self.send = send
         self.owner = owner_id
-        self.tid = send("POST", "/tasks", {"title": "M5 " + str(uuid.uuid4())[:8]}, 201)["id"]
+        task = {"title": "M5 " + str(uuid.uuid4())[:8]}
+        if extra:
+            task["project_id"] = send("POST", "/projects", {"name": task["title"]}, 201)["id"]
+        self.tid = send("POST", "/tasks", task, 201)["id"]
         self.path = "/tasks/" + self.tid
         grants = [grant(p, "task", self.tid) for p in ("read_terms", *extra)]
         self.uid, self.token = agent(send, "executor", grants)
@@ -25,6 +28,7 @@ class Work:
         if reservation:
             body["review_reservation"] = reservation
         result = send("POST", self.path + "/assign", body, 201)
+        self.slot = result.get("review_reservation")
         self.aid = result["attempt"]["id"]
         self.v = result["task"]["version"]
         self.write("accept_task", action="accept")
@@ -142,3 +146,132 @@ def exercise(send, owner_id):
         "versions missing",
     )
     print("M5 questions, resume, replay, rework, acceptance and history OK")
+
+
+def calendar_flow(send, owner_id):
+    from datetime import date, timedelta
+    from urllib.parse import urlencode
+
+    settings = send("GET", "/settings")
+    hours = [dict(weekday=n, start_local="09:00", end_local="18:00") for n in range(1, 8)]
+    send(
+        "PATCH",
+        "/settings",
+        dict(expected_version=settings["version"], patch=dict(timezone="UTC", work_hours=hours)),
+    )
+    day = (date.today() + timedelta(days=400 + uuid.uuid4().int % 5000)).isoformat()
+
+    def span(start, end):
+        return dict(
+            start_at=day + "T" + start + ":00Z", end_at=day + "T" + end + ":00Z", timezone="UTC"
+        )
+
+    intervals = "/calendar/intervals"
+
+    def event(start, end):
+        return send(
+            "POST",
+            intervals,
+            dict(kind="event", participant_id=owner_id, title="Meeting", **span(start, end)),
+            201,
+        )
+
+    def windows():
+        params = dict(
+            participant_id=owner_id,
+            from_at=day + "T09:00:00Z",
+            until_at=day + "T18:00:00Z",
+            timezone="UTC",
+            duration_minutes=30,
+        )
+        return [
+            (s["start_at"][11:16], s["end_at"][11:16])
+            for s in send("GET", "/calendar/free?" + urlencode(params))["slots"]
+        ]
+
+    event("14:00", "15:00")
+    w = Work(send, owner_id, ("propose_reschedule", "read_task"), span("12:30", "13:00"))
+    slot = w.slot
+    path = intervals + "/" + slot["id"]
+    require(
+        windows() == [("09:00", "12:30"), ("13:00", "14:00"), ("15:00", "18:00")], "owner windows"
+    )
+    proposal = w.write(
+        "request_input",
+        kind="reschedule",
+        interval_id=slot["id"],
+        expected_interval_version=1,
+        proposed=span("15:30", "16:00"),
+        reason="later",
+    )["decision"]
+    busy = event("15:30", "16:00")
+    require(
+        w.resolve(proposal, "accept", 409, expected_interval_version=1) == "SCHEDULE_CONFLICT",
+        "missed conflict",
+    )
+    require(
+        send("GET", path) == slot
+        and send("GET", "/decisions/" + proposal["id"])["status"] == "open",
+        "conflict changed records",
+    )
+    send("POST", intervals + "/" + busy["id"] + "/release", dict(expected_version=busy["version"]))
+    w.resolve(proposal, "accept", expected_interval_version=1)
+    require(send("GET", path)["start_at"][11:16] == "15:30", "proposal move")
+    old = w.write("submit_result", body_md="first")["decision"]
+    require(send("GET", path)["result_version_id"] == old["result_version_id"], "first binding")
+    new = w.write(
+        "submit_result", body_md="second", replaces_result_version_id=old["result_version_id"]
+    )["decision"]
+    require(w.resolve(old, "accept", 409) == "STALE_RESULT", "accepted old version")
+    slot = send("GET", path)
+    require(
+        slot["review_binding_state"] == "needs_confirmation"
+        and slot["result_version_id"] == old["result_version_id"]
+        and slot["pending_result_version_id"] == new["result_version_id"],
+        "silent rebind",
+    )
+    send(
+        "POST",
+        path + "/bind_review",
+        dict(
+            expected_version=w.v,
+            expected_interval_version=slot["version"],
+            attempt_id=w.aid,
+            result_version_id=new["result_version_id"],
+        ),
+    )
+    w.v += 1
+    require(send("GET", path)["result_version_id"] == new["result_version_id"], "rebind")
+    w.resolve(new, "accept")
+    require(send("GET", path)["review_binding_state"] == "finished", "unfinished review")
+    print("M5 calendar, reservation conflict, replacement and exact binding OK")
+
+
+def handoff(send, owner_id):
+    w = Work(send, owner_id)
+    uid, token = agent(send, "executor", [grant("read_terms", "task", w.tid)])
+    old = w.args(body_md="late")
+    prev = w.token
+    q = w.question("unanswered")
+    data = w.advance(
+        send(
+            "POST",
+            w.path + "/assign",
+            dict(agent_id=uid, previous_attempt_id=w.aid, expected_version=w.v, reason="handoff"),
+            201,
+        )
+    )
+    w.aid = data["attempt"]["id"]
+    w.token = token
+    w.write("accept_task", action="accept")
+    w.write("report_progress", action="start")
+    row = w.write("submit_result", body_md="replacement")["decision"]
+    tool(prev, "submit_result", old, "ATTEMPT_CLOSED")
+    require(
+        send("GET", "/decisions/" + q["id"])["status"] == "cancelled" and len(w.results()) == 1,
+        "handoff",
+    )
+    w.resolve(row, "reject", reason="wrong")
+    task = send("POST", w.path + "/lifecycle", dict(action="start", expected_version=w.v))
+    require(task["status"] == "working" and task["assignee_id"] == owner_id, "owner continuation")
+    print("M5 late submission rejected and owner resumed OK")

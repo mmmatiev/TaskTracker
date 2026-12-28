@@ -1774,6 +1774,11 @@ def lifecycle_task(task_id: str, request: Request, body: dict):
             fields = {}
             if action == "start" and status in ("planned", "paused", "blocked"):
                 fields = {"status": "working", "blocked_reason": None}
+                if status == "blocked" and row["assignee_id"] not in (None, actor_id):
+                    from axis_core.calendar import ensure_plan_released
+
+                    ensure_plan_released(conn, row)
+                    fields["assignee_id"] = actor_id
             elif action == "pause" and status == "working":
                 fields = {"status": "paused"}
             elif action == "block" and status in ("planned", "working", "paused"):

@@ -167,7 +167,7 @@ class AssignmentValidationTests(unittest.TestCase):
                     "start_at": "2026-12-21T10:00:00Z",
                     "end_at": "2026-12-21T10:30:00Z",
                     "timezone": "UTC",
-                    "allow_overlap": False,
+                    "allow_overlap": True,
                 },
             },
         )

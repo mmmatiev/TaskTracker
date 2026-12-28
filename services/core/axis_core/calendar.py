@@ -54,6 +54,8 @@ from axis_core.tasks import (
     write_history,
 )
 
+from axis_core import reservations
+
 router = APIRouter()
 
 
@@ -212,6 +214,20 @@ def remember(conn, actor_id, task, action, interval, reason=None, plan_date=None
     }
     if reason:
         data["reason"] = reason
+    if interval["kind"] == "review":
+        data.update(
+            {
+                k: str(interval[k])
+                for k in (
+                    "attempt_id",
+                    "result_version_id",
+                    "pending_attempt_id",
+                    "pending_result_version_id",
+                )
+                if interval[k]
+            }
+        )
+        data["binding"] = interval["review_binding"]
     if planned:
         data["plan_date"] = plan_date.isoformat() if plan_date else None
     write_history(conn, actor_id, task, action, data)
@@ -285,6 +301,8 @@ def active_plan(conn, workspace_id, task_id):
 
 
 def perform_create(conn, actor_id, workspace_id, secret, spec):
+    if spec["kind"] == "review":
+        return reservations.create(conn, prepare_actor(conn, actor_id, False), secret, spec)
     load_participant(conn, workspace_id, spec["participant_id"])
     task = None
     if spec["kind"] == "task_plan":
@@ -350,11 +368,9 @@ def perform_patch(conn, actor_id, workspace_id, secret, interval_id, spec):
     ).fetchone()
     if not peek:
         fail(404, "NOT_FOUND")
-    if peek["kind"] == "review":
-        http_error(409, "INVALID_TRANSITION", {"kind": "review"})
     task = None
     actor = prepare_actor(conn, actor_id, False)
-    if peek["kind"] == "task_plan":
+    if peek["kind"] in ("review", "task_plan"):
         if spec["expected_interval_version"] is None:
             fail(422, "VALIDATION_ERROR")
         task = load_task(conn, actor, peek["task_id"], True)
@@ -406,10 +422,14 @@ def perform_patch(conn, actor_id, workspace_id, secret, interval_id, spec):
         fields["starts_at"] = start
         fields["ends_at"] = end
         fields["timezone"] = zone
+    if row["review_binding"] == "finished":
+        fail(409, "INVALID_TRANSITION")
     updated_interval = save_interval(conn, row["id"], **fields)
     updated_task = None
     if task is not None:
         updated_task = bump_task(conn, task["id"])
+        if row["kind"] == "review":
+            reservations.cancel_proposals(conn, actor, updated_task, row["id"], "interval_changed")
         remember(conn, actor_id, updated_task, "calendar.update", updated_interval)
     else:
         record(
@@ -431,10 +451,8 @@ def perform_release(conn, actor_id, workspace_id, interval_id, spec):
     ).fetchone()
     if not peek:
         fail(404, "NOT_FOUND")
-    if peek["kind"] == "review":
-        http_error(409, "INVALID_TRANSITION", {"kind": "review"})
     task = None
-    if peek["kind"] == "task_plan":
+    if peek["kind"] in ("review", "task_plan"):
         if spec["expected_interval_version"] is None:
             fail(422, "VALIDATION_ERROR")
         actor = prepare_actor(conn, actor_id, False)
@@ -458,6 +476,8 @@ def perform_release(conn, actor_id, workspace_id, interval_id, spec):
         )
     else:
         expect_match(row, spec["expected_version"], {"current_version": row["version"]})
+    if row["kind"] == "review" and spec["has_plan_date"]:
+        fail(422, "VALIDATION_ERROR")
     released = release_row(conn, row["id"])
     updated = None
     if task is not None:
@@ -465,6 +485,8 @@ def perform_release(conn, actor_id, workspace_id, interval_id, spec):
         if spec["has_plan_date"]:
             fields["plan_date"] = spec["plan_date"]
         updated = bump_task(conn, task["id"], **fields)
+        if row["kind"] == "review":
+            reservations.cancel_proposals(conn, actor, updated, row["id"], "interval_released")
         remember(
             conn,
             actor_id,
@@ -943,7 +965,11 @@ def get_interval(interval_id: str, request: Request):
 
 @router.post("/calendar/intervals", status_code=201)
 def create_interval(request: Request, response: Response, body: dict):
-    spec = validate_create_body(body)
+    spec = (
+        reservations.validate_create(body)
+        if body.get("kind") == "review"
+        else validate_create_body(body)
+    )
     with db.connection() as conn:
         user = owner(conn, request, True)
         result = db.command(
@@ -993,4 +1019,18 @@ def release_interval(interval_id: str, request: Request, body: dict):
             request,
             body,
             lambda: perform_release(conn, user["user_id"], user["workspace_id"], interval_id, spec),
+        )
+
+
+@router.post("/calendar/intervals/{interval_id}/bind_review")
+def bind_review(interval_id: str, request: Request, body: dict):
+    with db.connection() as conn:
+        user = owner(conn, request, True)
+        actor = prepare_actor(conn, user["user_id"], False)
+        return db.command(
+            conn,
+            actor["id"],
+            request,
+            body,
+            lambda: reservations.bind_review(conn, actor, parse_participant(interval_id), body),
         )
